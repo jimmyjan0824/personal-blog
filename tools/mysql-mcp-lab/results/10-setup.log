@@ -1,0 +1,102 @@
+
+======== 1. 全新啟動 db1、db2（mysql:8.4） ========  (2026-12-07 11:09:52)
+[db1] mysql> SELECT @@hostname, @@version, @@version_comment, @@gtid_mode;
++------------+-----------+------------------------------+-------------+
+| @@hostname | @@version | @@version_comment            | @@gtid_mode |
++------------+-----------+------------------------------+-------------+
+| db1        | 8.4.13    | MySQL Community Server - GPL | ON          |
++------------+-----------+------------------------------+-------------+
+
+[db2] mysql> SELECT @@hostname, @@version, @@slow_query_log, @@log_output, @@long_query_time;
++------------+-----------+------------------+--------------+-------------------+
+| @@hostname | @@version | @@slow_query_log | @@log_output | @@long_query_time |
++------------+-----------+------------------+--------------+-------------------+
+| db2        | 8.4.13    |                1 | TABLE        |          0.020000 |
++------------+-----------+------------------+--------------+-------------------+
+
+
+======== 2. db2 設為唯讀，建立 GTID 複寫：db1 → db2 ========  (2026-12-07 11:10:13)
+[db2] mysql> SET PERSIST read_only = ON; SET PERSIST super_read_only = ON;
+
+[db1] mysql> RESET BINARY LOGS AND GTIDS;
+
+[db2] mysql> RESET BINARY LOGS AND GTIDS;
+
+[db1] mysql> CREATE USER 'repl'@'10.0.9.%' IDENTIFIED BY 'ChangeMe_Repl_2026' REQUIRE SSL;
+GRANT REPLICATION SLAVE ON *.* TO 'repl'@'10.0.9.%';
+
+[db2] mysql> CHANGE REPLICATION SOURCE TO SOURCE_HOST='db1', SOURCE_USER='repl', SOURCE_PASSWORD='ChangeMe_Repl_2026',
+  SOURCE_AUTO_POSITION=1, SOURCE_SSL=1;
+START REPLICA;
+
+[db2] mysql> SELECT SERVICE_STATE FROM performance_schema.replication_connection_status UNION ALL SELECT SERVICE_STATE FROM performance_schema.replication_applier_status\G
+*************************** 1. row ***************************
+SERVICE_STATE: ON
+*************************** 2. row ***************************
+SERVICE_STATE: ON
+
+
+======== 3. 在 db1 建立 shop 範例資料（複寫到 db2） ========  (2026-12-07 11:10:17)
+[db1]# mysql < /root/conf/shop.sql
+
+[db1] mysql> SELECT 'customers' AS tbl, COUNT(*) AS cnt FROM shop.customers UNION ALL SELECT 'products', COUNT(*) FROM shop.products
+UNION ALL SELECT 'orders', COUNT(*) FROM shop.orders UNION ALL SELECT 'order_items', COUNT(*) FROM shop.order_items;
++-------------+--------+
+| tbl         | cnt    |
++-------------+--------+
+| customers   |  50000 |
+| products    |   2000 |
+| orders      | 300000 |
+| order_items | 640000 |
++-------------+--------+
+
+
+======== 4. 建立帳號（在 db1 建立，複寫到 db2）：mcp_ro 給 MCP Server、report 給報表系統 ========  (2026-12-07 11:10:41)
+[db1] mysql> CREATE USER 'mcp_ro'@'10.0.9.%' IDENTIFIED BY 'ChangeMe_McpRo_2026' REQUIRE SSL WITH MAX_USER_CONNECTIONS 5;
+GRANT SELECT, SHOW VIEW ON shop.* TO 'mcp_ro'@'10.0.9.%';
+GRANT SELECT ON performance_schema.* TO 'mcp_ro'@'10.0.9.%';
+GRANT SELECT, EXECUTE ON sys.* TO 'mcp_ro'@'10.0.9.%';
+GRANT PROCESS, REPLICATION CLIENT ON *.* TO 'mcp_ro'@'10.0.9.%';
+GRANT SELECT ON mysql.slow_log TO 'mcp_ro'@'10.0.9.%';
+CREATE USER 'report'@'%' IDENTIFIED BY 'ChangeMe_Report_2026';
+GRANT SELECT ON shop.* TO 'report'@'%';
+
+[db1] mysql> SHOW GRANTS FOR 'mcp_ro'@'10.0.9.%';
++-----------------------------------------------------------------+
+| Grants for mcp_ro@10.0.9.%                                      |
++-----------------------------------------------------------------+
+| GRANT PROCESS, REPLICATION CLIENT ON *.* TO `mcp_ro`@`10.0.9.%` |
+| GRANT SELECT, SHOW VIEW ON `shop`.* TO `mcp_ro`@`10.0.9.%`      |
+| GRANT SELECT, EXECUTE ON `sys`.* TO `mcp_ro`@`10.0.9.%`         |
+| GRANT SELECT ON `performance_schema`.* TO `mcp_ro`@`10.0.9.%`   |
+| GRANT SELECT ON `mysql`.`slow_log` TO `mcp_ro`@`10.0.9.%`       |
++-----------------------------------------------------------------+
+
+
+======== 5. 確認 db2 已追上，並清空 db2 的統計 ========  (2026-12-07 11:10:41)
+[db2] mysql> SELECT COUNT(*) AS orders_on_db2 FROM shop.orders;
++---------------+
+| orders_on_db2 |
++---------------+
+|        300000 |
++---------------+
+
+[db2] mysql> CALL sys.ps_truncate_all_tables(FALSE); SET GLOBAL super_read_only = OFF; SET sql_log_bin = 0; TRUNCATE mysql.slow_log; SET GLOBAL super_read_only = ON;
++---------------------+
+| summary             |
++---------------------+
+| Truncated 49 tables |
++---------------------+
+
+
+======== 6. 在 db2 跑報表查詢（模擬報表系統，5 輪） ========  (2026-12-07 11:10:44)
+[db2]# bash /root/conf/workload.sh 5
+workload done: 5 rounds (v1)
+
+[db2] mysql> SELECT COUNT(*) AS slow_log_rows FROM mysql.slow_log;
++---------------+
+| slow_log_rows |
++---------------+
+|            15 |
++---------------+
+

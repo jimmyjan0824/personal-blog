@@ -14,7 +14,7 @@ description: 從 DBA 角度介紹 MySQL MCP Server 的功能：Schema 探索、�
 >
 > - 各實作的功能、工具名稱與環境變數，整理自各專案 2026-12 時的 README 與官方文件（連結見文末「參考資料」）。這些專案更新很快，實際使用前請以最新文件為準。
 > - MCP 規格以撰寫時的最新版 **2026-07-28** 為準；MySQL 以 **8.4 LTS** 為主，部分內容也適用 9.7 LTS。
-> - 本文**沒有附實測腳本**。第七節的對話範例是依照工具的實際介面整理的**示意流程**，不是逐字的執行紀錄；實測會另外寫成 Lab 文章。
+> - 本文**沒有附實測腳本**。第七節的對話範例是依照工具的實際介面整理的**示意流程**，不是逐字的執行紀錄；實際跑過的完整流程與輸出，請看 [MySQL MCP Server 實測 Lab]({% post_url 2026-12-07-mysql-mcp-server-lab %})。
 {: .prompt-warning }
 
 ## 一、MySQL MCP Server 是什麼
@@ -119,7 +119,7 @@ Prompts 是 Server 預先寫好的提示範本，使用者選了之後會帶出�
 
 ### 執行計畫：EXPLAIN 加上解讀
 
-askdba 版的 `explain_query` 會在回傳執行計畫的同時，**主動標出警告**，例如全表掃描、filesort，讓 AI 更容易抓到重點。DBHub 的 `explain_sql`（需要另外開啟）則是只看執行計畫、不實際執行查詢。
+askdba 版的 `explain_query` 會在回傳執行計畫的同時，**主動標出警告**，例如全表掃描、filesort，讓 AI 更容易抓到重點（要指定 `"format": "traditional"` 才會附上，預設的 JSON 格式沒有；見[實測 Lab]({% post_url 2026-12-07-mysql-mcp-server-lab %})）。DBHub 的 `explain_sql`（需要另外開啟）則是只看執行計畫、不實際執行查詢。
 
 給 AI 看執行計畫時，建議用樹狀格式，比傳統表格更容易理解：
 
@@ -420,7 +420,7 @@ Claude Desktop（`claude_desktop_config.json`）與 Cursor 都使用類似的 `m
 
 ## 七、實際對話範例（示意）
 
-以下以 askdba 版（開啟 `MYSQL_MCP_EXTENDED` 與 `MYSQL_MCP_PROCESS_ADMIN`）連到一台 replica 為例，說明 AI 會怎麼組合工具。輸出內容為簡化後的示意。
+以下以 askdba 版（開啟 `MYSQL_MCP_EXTENDED` 與 `MYSQL_MCP_PROCESS_ADMIN`）連到一台 replica 為例，說明 AI 會怎麼組合工具。輸出內容為簡化後的示意；實際的工具輸出請看 [MySQL MCP Server 實測 Lab]({% post_url 2026-12-07-mysql-mcp-server-lab %})。
 
 ### 範例 1：快速了解陌生的資料庫
 
@@ -506,7 +506,7 @@ AI 解讀 EXPLAIN、提出索引建議的品質已經相當不錯，但它看不
 
 MySQL MCP Server 最大的價值，不是讓 AI 取代 DBA，而是**把 DBA 查資料、翻文件、組 SQL 的時間省下來**，讓人專心在判斷與決策上。只要權限設得對、連對節點，它會是很好用的助手。
 
-之後預計再寫一篇實測 Lab，用 MySQL 8.4 + askdba/mysql-mcp-server 跑一次完整的診斷流程，附上實測腳本與輸出。
+實測篇：[MySQL MCP Server 實測 Lab：用 MySQL 8.4 + askdba/mysql-mcp-server 跑一次完整的 DBA 診斷]({% post_url 2026-12-07-mysql-mcp-server-lab %})，附上實測腳本與輸出。
 
 ## 參考資料
 

@@ -1,0 +1,119 @@
+
+======== 1. 啟動 MCP Server 的設定（compose.yaml 的 mcp 服務） ========  (2026-12-07 11:10:45)
+# 主機端：docker compose config mcp 的 environment（節錄）
+      MYSQL_DSN: mcp_ro:********@tcp(db2:3306)/shop?parseTime=true
+      MYSQL_MAX_ROWS: "50"
+      MYSQL_MCP_ALLOW_SYSTEM_SCHEMAS: "1"
+      MYSQL_MCP_AUDIT_LOG: /audit/mcp-audit.jsonl
+      MYSQL_MCP_EXTENDED: "1"
+      MYSQL_MCP_PROCESS_ADMIN: "1"
+      MYSQL_MCP_READ_AUDIT_TOOL: "1"
+      MYSQL_MCP_SLOW_QUERY_TOOL: "1"
+      MYSQL_MCP_STRICT_READ_ONLY: "1"
+      MYSQL_MCP_TOKEN_TRACKING: "1"
+      MYSQL_QUERY_TIMEOUT_SECONDS: "10"
+      MYSQL_SSL: skip-verify
+
+
+======== 2. initialize + tools/list ========  (2026-12-07 11:10:46)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+{
+  "capabilities": {
+    "logging": {},
+    "prompts": {
+      "listChanged": true
+    },
+    "resources": {
+      "listChanged": true
+    },
+    "tools": {
+      "listChanged": true
+    }
+  },
+  "protocolVersion": "2025-06-18",
+  "serverInfo": {
+    "name": "mysql-mcp-server",
+    "version": "v1.8.0"
+  }
+}
+
+mcp> tools/list
+  database_size          Get size information for databases
+  describe_table         Describe columns of a given table
+  explain_query          Get the execution plan for a SELECT query
+  foreign_keys           List foreign key constraints
+  kill_query             Cancel the currently executing statement for a connection using id fro…
+  list_connections       List all configured MySQL connections and show which is active
+  list_databases         List accessible databases in the configured MySQL server
+  list_functions         List stored functions in a database
+  list_indexes           List indexes on a table
+  list_partitions        List partitions of a table
+  list_procedures        List stored procedures in a database
+  list_status            List MySQL server status variables
+  list_tables            List tables in a given database
+  list_triggers          List triggers in a database
+  list_variables         List MySQL server configuration variables
+  list_views             List views in a database
+  ping                   Test database connectivity and measure latency
+  process_list           Show active server threads (SHOW PROCESSLIST). Requires MYSQL_MCP_PROC…
+  read_audit_log         Return the last lines of the configured MYSQL_MCP_AUDIT_LOG file (read…
+  run_query              Execute a read-only SQL query (SELECT/SHOW/DESCRIBE/EXPLAIN only). IMP…
+  schema_diff            Compare the schema between two databases
+  search_schema          Find tables and columns matching a pattern across databases
+  server_info            Get MySQL server version, uptime, and configuration details. Pass deta…
+  show_create_table      Show the CREATE TABLE statement for a table
+  slow_query_log         Read recent rows from mysql.slow_log when slow_query_log uses TABLE ou…
+  table_size             Get size information for tables
+  use_connection         Switch to a different MySQL connection by name
+  （共 27 個工具）
+
+
+======== 3. 連線身分、TLS、唯讀交易、權限 ========  (2026-12-07 11:10:46)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> server_info
+{
+  "character_set": "utf8mb4",
+  "collation": "utf8mb4_0900_ai_ci",
+  "current_database": "shop",
+  "current_user": "mcp_ro@10.0.9.%",
+  "max_connections": 151,
+  "server_engine": "mysql",
+  "threads_connected": 1,
+  "uptime_seconds": 35,
+  "version": "8.4.13",
+  "version_comment": "MySQL Community Server - GPL"
+}
+  （5 ms）
+
+mcp> run_query {"sql": "SELECT CURRENT_USER(), @@hostname, @@transaction_read_only, @@super_read_only"}
++-----------------+------------+-------------------------+-------------------+
+| CURRENT_USER()  | @@hostname | @@transaction_read_only | @@super_read_only |
++-----------------+------------+-------------------------+-------------------+
+| mcp_ro@10.0.9.% | db2        | 1                       | 1                 |
++-----------------+------------+-------------------------+-------------------+
+1 rows
+  （2 ms）
+
+mcp> run_query {"sql": "SHOW SESSION STATUS LIKE 'Ssl_version'"}
++---------------+---------+
+| Variable_name | Value   |
++---------------+---------+
+| Ssl_version   | TLSv1.3 |
++---------------+---------+
+1 rows
+  （2 ms）
+
+mcp> run_query {"sql": "SHOW GRANTS"}
++-----------------------------------------------------------------+
+| Grants for mcp_ro@10.0.9.%                                      |
++-----------------------------------------------------------------+
+| GRANT PROCESS, REPLICATION CLIENT ON *.* TO `mcp_ro`@`10.0.9.%` |
+| GRANT SELECT, SHOW VIEW ON `shop`.* TO `mcp_ro`@`10.0.9.%`      |
+| GRANT SELECT, EXECUTE ON `sys`.* TO `mcp_ro`@`10.0.9.%`         |
+| GRANT SELECT ON `performance_schema`.* TO `mcp_ro`@`10.0.9.%`   |
+| GRANT SELECT ON `mysql`.`slow_log` TO `mcp_ro`@`10.0.9.%`       |
++-----------------------------------------------------------------+
+5 rows
+  （1 ms）
+

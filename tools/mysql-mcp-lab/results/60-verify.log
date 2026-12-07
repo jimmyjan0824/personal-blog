@@ -1,0 +1,97 @@
+
+======== 1. Q1 改寫成範圍條件、Q2 用上新索引 ========  (2026-12-07 11:11:27)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> explain_query {"sql": "SELECT COUNT(*), SUM(total) FROM orders WHERE created_at >= '2026-11-15' AND created_at < '2026-11-15' + INTERVAL 1 DAY", "format": "traditional"}
+plan:
++--------+-------+-----------------------+----------+----+-------------+---------+------------+---------------+------+------+-------------+
+| table  | type  | Extra                 | filtered | id | key         | key_len | partitions | possible_keys | ref  | rows | select_type |
++--------+-------+-----------------------+----------+----+-------------+---------+------------+---------------+------+------+-------------+
+| orders | range | Using index condition | 100      | 1  | idx_created | 5       | NULL       | idx_created   | NULL | 891  | SIMPLE      |
++--------+-------+-----------------------+----------+----+-------------+---------+------------+---------------+------+------+-------------+
+1 rows
+  （3 ms）
+
+mcp> run_query {"sql": "EXPLAIN ANALYZE SELECT COUNT(*), SUM(total) FROM orders WHERE created_at >= '2026-11-15' AND created_at < '2026-11-15' + INTERVAL 1 DAY"}
+-> Aggregate: count(0), sum(orders.total)  (cost=490 rows=1) (actual time=1.6..1.6 rows=1 loops=1)
+    -> Index range scan on orders using idx_created over ('2026-11-15 00:00:00' <= created_at < '2026-11-16 00:00:00'), with index condition: ((orders.created_at >= TIMESTAMP'2026-11-15 00:00:00') and (orders.created_at < <cache>(('2026-11-15' + interval 1 day))))  (cost=401 rows=891) (actual time=0.26..1.47 rows=891 loops=1)
+  （5 ms）
+
+mcp> explain_query {"sql": "SELECT COUNT(*), SUM(total) FROM orders WHERE status = 'pending' AND created_at >= '2026-09-01'", "format": "traditional"}
+plan:
++--------+-------+-----------------------+----------+----+--------------------+---------+------------+--------------------------------+------+-------+-------------+
+| table  | type  | Extra                 | filtered | id | key                | key_len | partitions | possible_keys                  | ref  | rows  | select_type |
++--------+-------+-----------------------+----------+----+--------------------+---------+------------+--------------------------------+------+-------+-------------+
+| orders | range | Using index condition | 100      | 1  | idx_status_created | 71      | NULL       | idx_created,idx_status_created | NULL | 12388 | SIMPLE      |
++--------+-------+-----------------------+----------+----+--------------------+---------+------------+--------------------------------+------+-------+-------------+
+1 rows
+  （2 ms）
+
+mcp> run_query {"sql": "EXPLAIN ANALYZE SELECT COUNT(*), SUM(total) FROM orders WHERE status = 'pending' AND created_at >= '2026-09-01'"}
+-> Aggregate: count(0), sum(orders.total)  (cost=6814 rows=1) (actual time=9.42..9.42 rows=1 loops=1)
+    -> Index range scan on orders using idx_status_created over (status = 'pending' AND '2026-09-01 00:00:00' <= created_at), with index condition: ((orders.`status` = 'pending') and (orders.created_at >= TIMESTAMP'2026-09-01 00:00:00'))  (cost=5575 rows=12388) (actual time=2.19..8.95 rows=6808 loops=1)
+  （11 ms）
+
+
+======== 2. Q3：試加 customers(city) 索引（在 db1 加，複寫到 db2） ========  (2026-12-07 11:11:27)
+[db1] mysql> ALTER TABLE shop.customers ADD INDEX idx_city (city);
+
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> explain_query {"sql": "SELECT c.id, c.name, SUM(oi.qty * oi.price) AS amount FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id WHERE c.city = '台中市' AND o.created_at >= '2026-11-01' GROUP BY c.id, c.name ORDER BY amount DESC LIMIT 10", "format": "traditional"}
+plan:
++-------+------+---------------------------------+----------+----+----------------------+---------+------------+------------------------------------------+-----------+-------+-------------+
+| table | type | Extra                           | filtered | id | key                  | key_len | partitions | possible_keys                            | ref       | rows  | select_type |
++-------+------+---------------------------------+----------+----+----------------------+---------+------------+------------------------------------------+-----------+-------+-------------+
+| c     | ref  | Using temporary; Using filesort | 100      | 1  | idx_city             | 82      | NULL       | PRIMARY,idx_city                         | const     | 14996 | SIMPLE      |
+| o     | ref  | Using where; Using index        | 20.12    | 1  | idx_customer_created | 4       | NULL       | PRIMARY,idx_customer_created,idx_created | shop.c.id | 5     | SIMPLE      |
+| oi    | ref  | NULL                            | 100      | 1  | fk_items_order       | 8       | NULL       | fk_items_order                           | shop.o.id | 2     | SIMPLE      |
++-------+------+---------------------------------+----------+----+----------------------+---------+------------+------------------------------------------+-----------+-------+-------------+
+3 rows
+{
+  "warnings": ["Table 'c': filesort required — consider a composite index whose column order matches your ORDER BY clause.", "Table 'c': temporary table created — consider an index covering the columns used in GROUP BY or DISTINCT."]
+}
+  （4 ms）
+
+mcp> run_query {"sql": "EXPLAIN ANALYZE SELECT c.id, c.name, SUM(oi.qty * oi.price) AS amount FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id WHERE c.city = '台中市' AND o.created_at >= '2026-11-01' GROUP BY c.id, c.name ORDER BY amount DESC LIMIT 10"}
+-> Limit: 10 row(s)  (actual time=95.4..95.4 rows=10 loops=1)
+    -> Sort: amount DESC, limit input to 10 row(s) per chunk  (actual time=95.4..95.4 rows=10 loops=1)
+        -> Table scan on <temporary>  (actual time=93.9..94.6 rows=5343 loops=1)
+            -> Aggregate using temporary table  (actual time=93.9..93.9 rows=5343 loops=1)
+                -> Nested loop inner join  (cost=29356 rows=42503) (actual time=0.347..82.5 rows=11402 loops=1)
+                    -> Nested loop inner join  (cost=14480 rows=18056) (actual time=0.327..45.4 rows=5343 loops=1)
+                        -> Index lookup on c using idx_city (city='台中市')  (cost=1716 rows=14996) (actual time=0.303..12.1 rows=8333 loops=1)
+                        -> Filter: (o.created_at >= TIMESTAMP'2026-11-01 00:00:00')  (cost=0.253 rows=1.2) (actual time=0.00353..0.00382 rows=0.641 loops=8333)
+                            -> Covering index lookup on o using idx_customer_created (customer_id=c.id)  (cost=0.253 rows=5.99) (actual time=0.00221..0.00322 rows=6 loops=8333)
+                    -> Index lookup on oi using fk_items_order (order_id=o.id)  (cost=0.588 rows=2.35) (actual time=0.00611..0.00653 rows=2.13 loops=5343)
+  （100 ms）
+
+[db1] mysql> ALTER TABLE shop.customers DROP INDEX idx_city;   -- 沒有改善，移除
+
+
+======== 3. 清空 db2 統計，用改寫後的程式（v2）再跑一次報表，比較 sys.statement_analysis ========  (2026-12-07 11:11:29)
+[db2] mysql> CALL sys.ps_truncate_all_tables(FALSE);
++---------------------+
+| summary             |
++---------------------+
+| Truncated 49 tables |
++---------------------+
+
+[db2]# bash /root/conf/workload.sh 5 v2
+workload done: 5 rounds (v2)
+
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> run_query {"sql": "SELECT query, exec_count, total_latency, avg_latency, rows_examined_avg, full_scan FROM sys.statement_analysis WHERE db = 'shop' LIMIT 5"}
++-------------------------------------------------------------------+------------+---------------+-------------+-------------------+-----------+
+| query                                                             | exec_count | total_latency | avg_latency | rows_examined_avg | full_scan |
++-------------------------------------------------------------------+------------+---------------+-------------+-------------------+-----------+
+| SELECT `c` . `id` , `c` . `nam ... ORDER BY `amount` DESC LIMIT ? | 5          | 309.03 ms     | 61.81 ms    | 111410            | *         |
+| SELECT COUNT ( * ) , SUM ( `to ... ATUS = ? AND `created_at` >= ? | 5          | 45.66 ms      | 9.13 ms     | 6808              |           |
+| SELECT COUNT ( * ) , SUM ( `to ... ` < ? + INTERVAL ? SQL_TSI_DAY | 5          | 9.25 ms       | 1.85 ms     | 891               |           |
+| SELECT @@`version_comment` LIMIT ?                                | 20         | 2.58 ms       | 128.90 us   | 1                 |           |
+| SELECT `id` , STATUS , `total` ... R BY `created_at` DESC LIMIT ? | 5          | 1.60 ms       | 319.96 us   | 6                 |           |
++-------------------------------------------------------------------+------------+---------------+-------------+-------------------+-----------+
+5 rows
+  （3 ms）
+

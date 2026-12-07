@@ -1,0 +1,117 @@
+
+======== 1. 資料庫與資料表 ========  (2026-12-07 11:10:47)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> list_databases
+databases:
++--------------------+
+| name               |
++--------------------+
+| information_schema |
+| mysql              |
+| performance_schema |
+| shop               |
+| sys                |
++--------------------+
+5 rows
+  （4 ms）
+
+mcp> list_tables {"database": "shop"}
+tables:
++-------------+--------+--------+
+| name        | engine | rows   |
++-------------+--------+--------+
+| customers   | InnoDB | 50059  |
+| order_items | InnoDB | 638361 |
+| orders      | InnoDB | 299248 |
+| products    | InnoDB | 2000   |
++-------------+--------+--------+
+4 rows
+  （3 ms）
+
+mcp> table_size {"database": "shop"}
+tables:
++-------------+---------+--------+----------+--------+----------+
+| name        | data_mb | engine | index_mb | rows   | total_mb |
++-------------+---------+--------+----------+--------+----------+
+| order_items | 30.56   | InnoDB | 49.13    | 638361 | 79.69    |
+| orders      | 15.55   | InnoDB | 28.55    | 299248 | 44.09    |
+| customers   | 4.52    | InnoDB | 2.52     | 50059  | 7.03     |
+| products    | 0.13    | InnoDB | 0.06     | 2000   | 0.19     |
++-------------+---------+--------+----------+--------+----------+
+4 rows
+  （3 ms）
+
+
+======== 2. 關聯與欄位 ========  (2026-12-07 11:10:47)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> foreign_keys {"database": "shop"}
+foreign_keys:
++--------------------+-------------+-------------+-----------+-----------+-------------------+------------------+
+| name               | table       | column      | on_delete | on_update | referenced_column | referenced_table |
++--------------------+-------------+-------------+-----------+-----------+-------------------+------------------+
+| fk_items_order     | order_items | order_id    | NO ACTION | NO ACTION | id                | orders           |
+| fk_items_product   | order_items | product_id  | NO ACTION | NO ACTION | id                | products         |
+| fk_orders_customer | orders      | customer_id | NO ACTION | NO ACTION | id                | customers        |
++--------------------+-------------+-------------+-----------+-----------+-------------------+------------------+
+3 rows
+  （4 ms）
+
+mcp> search_schema {"pattern": "%customer%"}
+matches:
++-----------+-------------+--------+----------+
+| table     | column      | type   | database |
++-----------+-------------+--------+----------+
+| customers |             | TABLE  | shop     |
+| orders    | customer_id | COLUMN | shop     |
++-----------+-------------+--------+----------+
+2 rows
+  （3 ms）
+
+mcp> describe_table {"database": "shop", "table": "orders"}
+columns:
++-------------+-----------------+--------------------+---------+---------+----------------+-----+------+
+| name        | type            | collation          | comment | default | extra          | key | null |
++-------------+-----------------+--------------------+---------+---------+----------------+-----+------+
+| id          | bigint unsigned |                    |         |         | auto_increment | PRI | NO   |
+| customer_id | int unsigned    |                    |         |         |                | MUL | NO   |
+| status      | varchar(16)     | utf8mb4_0900_ai_ci |         |         |                |     | NO   |
+| total       | decimal(12,2)   |                    |         |         |                |     | NO   |
+| created_at  | datetime        |                    |         |         |                | MUL | NO   |
++-------------+-----------------+--------------------+---------+---------+----------------+-----+------+
+5 rows
+  （2 ms）
+
+
+======== 3. 索引與 DDL ========  (2026-12-07 11:10:48)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> list_indexes {"database": "shop", "table": "orders"}
+indexes:
++----------------------+-------+-------------------------+------------+
+| name                 | type  | columns                 | non_unique |
++----------------------+-------+-------------------------+------------+
+| idx_created          | BTREE | created_at              | true       |
+| PRIMARY              | BTREE | id                      | false      |
+| idx_customer         | BTREE | customer_id             | true       |
+| idx_customer_created | BTREE | customer_id, created_at | true       |
++----------------------+-------+-------------------------+------------+
+4 rows
+  （4 ms）
+
+mcp> show_create_table {"database": "shop", "table": "orders"}
+CREATE TABLE `orders` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `customer_id` int unsigned NOT NULL,
+  `status` varchar(16) NOT NULL,
+  `total` decimal(12,2) NOT NULL,
+  `created_at` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_customer` (`customer_id`),
+  KEY `idx_customer_created` (`customer_id`,`created_at`),
+  KEY `idx_created` (`created_at`),
+  CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=300001 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  （2 ms）
+

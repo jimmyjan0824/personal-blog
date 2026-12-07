@@ -1,0 +1,363 @@
+
+======== 1. （模擬）報表系統在 db2 開了交易沒有結束：BEGIN; SELECT … 之後就閒置 ========  (2026-12-07 11:10:51)
+[db2]# (echo "BEGIN; SELECT COUNT(*) FROM orders WHERE customer_id = 1;"; sleep 3600) | mysql -ureport shop &
+
+
+======== 2. DBA 在 db1 套用索引建議：新增 (status, created_at)、移除冗餘的 idx_customer ========  (2026-12-07 11:10:53)
+[db1] mysql> ALTER TABLE shop.orders ADD INDEX idx_status_created (status, created_at), DROP INDEX idx_customer;
+
+[db1] mysql> INSERT INTO shop.orders (customer_id, status, total, created_at) VALUES (1, 'pending', 100, NOW()), (2, 'pending', 200, NOW());
+
+# 主機端：sleep 30
+
+
+======== 3. 用 MCP 診斷：複寫狀態 ========  (2026-12-07 11:11:24)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> run_query {"sql": "SHOW REPLICA STATUS"}
+*************************** 1. row ***************************
+             Replica_IO_State: Waiting for source to send event
+                  Source_Host: db1
+                  Source_User: repl
+                  Source_Port: 3306
+                Connect_Retry: 60
+              Source_Log_File: binlog.000001
+          Read_Source_Log_Pos: 84102112
+               Relay_Log_File: db2-relay-bin.000002
+                Relay_Log_Pos: 84101706
+        Relay_Source_Log_File: binlog.000001
+           Replica_IO_Running: Yes
+          Replica_SQL_Running: Yes
+              Replicate_Do_DB: 
+          Replicate_Ignore_DB: 
+           Replicate_Do_Table: 
+       Replicate_Ignore_Table: 
+      Replicate_Wild_Do_Table: 
+  Replicate_Wild_Ignore_Table: 
+                   Last_Errno: 0
+                   Last_Error: 
+                 Skip_Counter: 0
+          Exec_Source_Log_Pos: 84101495
+              Relay_Log_Space: 84102532
+              Until_Condition: None
+               Until_Log_File: 
+                Until_Log_Pos: 0
+           Source_SSL_Allowed: Yes
+           Source_SSL_CA_File: 
+           Source_SSL_CA_Path: 
+              Source_SSL_Cert: 
+            Source_SSL_Cipher: 
+               Source_SSL_Key: 
+        Seconds_Behind_Source: 31
+Source_SSL_Verify_Server_Cert: No
+                Last_IO_Errno: 0
+                Last_IO_Error: 
+               Last_SQL_Errno: 0
+               Last_SQL_Error: 
+  Replicate_Ignore_Server_Ids: 
+             Source_Server_Id: 11
+                  Source_UUID: c0d8fd26-f22e-11f1-88b1-7a752d76a8ad
+             Source_Info_File: mysql.slave_master_info
+                    SQL_Delay: 0
+          SQL_Remaining_Delay: NULL
+    Replica_SQL_Running_State: Waiting for dependent transaction to commit
+           Source_Retry_Count: 10
+                  Source_Bind: 
+      Last_IO_Error_Timestamp: 
+     Last_SQL_Error_Timestamp: 
+               Source_SSL_Crl: 
+           Source_SSL_Crlpath: 
+           Retrieved_Gtid_Set: c0d8fd26-f22e-11f1-88b1-7a752d76a8ad:1-25
+            Executed_Gtid_Set: c0d8fd26-f22e-11f1-88b1-7a752d76a8ad:1-23
+                Auto_Position: 1
+         Replicate_Rewrite_DB: 
+                 Channel_Name: 
+           Source_TLS_Version: 
+       Source_public_key_path: 
+        Get_Source_public_key: 0
+            Network_Namespace: 
+1 rows
+  （2 ms）
+
+mcp> run_query {"sql": "SELECT WORKER_ID, SERVICE_STATE, APPLYING_TRANSACTION, APPLYING_TRANSACTION_START_APPLY_TIMESTAMP AS apply_start FROM performance_schema.replication_applier_status_by_worker WHERE APPLYING_TRANSACTION <> ''"}
++-----------+---------------+-----------------------------------------+-----------------------------+
+| WORKER_ID | SERVICE_STATE | APPLYING_TRANSACTION                    | apply_start                 |
++-----------+---------------+-----------------------------------------+-----------------------------+
+| 1         | ON            | c0d8fd26-f22e-11f1-88b1-7a752d76a8ad:24 | 2026-12-07T11:10:53.903394Z |
++-----------+---------------+-----------------------------------------+-----------------------------+
+1 rows
+  （4 ms）
+
+
+======== 4. 用 MCP 診斷：誰在等、誰擋住 ========  (2026-12-07 11:11:24)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> process_list
+processes:
++----+-----------------+-----------------+------+---------+------+---------------------------------------------+----------------------------------------------------------------------------------------------------+
+| id | user            | host            | db   | command | time | state                                       | info                                                                                               |
++----+-----------------+-----------------+------+---------+------+---------------------------------------------+----------------------------------------------------------------------------------------------------+
+| 5  | event_scheduler | localhost       |      | Daemon  | 73   | Waiting on empty queue                      |                                                                                                    |
+| 13 | system user     | connecting host |      | Connect | 70   | Waiting for source to send event            |                                                                                                    |
+| 14 | system user     |                 |      | Query   | 30   | Waiting for dependent transaction to commit |                                                                                                    |
+| 15 | system user     |                 |      | Query   | 31   | Waiting for table metadata lock             | ALTER TABLE shop.orders ADD INDEX idx_status_created (status, created_at), DROP INDEX idx_customer |
+| 16 | system user     |                 |      | Connect | 70   | Waiting for an event from Coordinator       |                                                                                                    |
+| 17 | system user     |                 |      | Connect | 70   | Waiting for an event from Coordinator       |                                                                                                    |
+| 18 | system user     |                 |      | Connect | 70   | Waiting for an event from Coordinator       |                                                                                                    |
+| 53 | report          | 127.0.0.1:51342 | shop | Sleep   | 33   |                                             |                                                                                                    |
+| 55 | mcp_ro          | 10.0.9.21:60596 | shop | Query   | 0    | init                                        | SHOW FULL PROCESSLIST                                                                              |
++----+-----------------+-----------------+------+---------+------+---------------------------------------------+----------------------------------------------------------------------------------------------------+
+9 rows
+  （2 ms）
+
+mcp> run_query {"sql": "SELECT object_name, waiting_pid, waiting_lock_type, blocking_pid, blocking_lock_type, sql_kill_blocking_connection FROM sys.schema_table_lock_waits"}
++-------------+-------------+-------------------+--------------+--------------------+------------------------------+
+| object_name | waiting_pid | waiting_lock_type | blocking_pid | blocking_lock_type | sql_kill_blocking_connection |
++-------------+-------------+-------------------+--------------+--------------------+------------------------------+
+| orders      | 15          | EXCLUSIVE         | 53           | SHARED_READ        | KILL 53                      |
+| orders      | NULL        | SHARED            | 53           | SHARED_READ        | KILL 53                      |
+| orders      | 15          | EXCLUSIVE         | 15           | SHARED_UPGRADABLE  | KILL 15                      |
+| orders      | NULL        | SHARED            | 15           | SHARED_UPGRADABLE  | KILL 15                      |
++-------------+-------------+-------------------+--------------+--------------------+------------------------------+
+4 rows
+  （5 ms）
+
+mcp> run_query {"sql": "SELECT trx_mysql_thread_id AS thread_id, trx_state, trx_started, TIMESTAMPDIFF(SECOND, trx_started, NOW()) AS age_sec, trx_query FROM information_schema.innodb_trx"}
++-----------+-----------+----------------------+---------+-----------+
+| thread_id | trx_state | trx_started          | age_sec | trx_query |
++-----------+-----------+----------------------+---------+-----------+
+| 53        | RUNNING   | 2026-12-07T11:10:51Z | 33      | NULL      |
++-----------+-----------+----------------------+---------+-----------+
+1 rows
+  （3 ms）
+
+mcp> run_query {"sql": "SHOW ENGINE INNODB STATUS"}
+*************************** 1. row ***************************
+  Type: InnoDB
+  Name: 
+Status: 
+=====================================
+2026-12-07 11:11:24 140319140054592 INNODB MONITOR OUTPUT
+=====================================
+Per second averages calculated from the last 28 seconds
+-----------------
+BACKGROUND THREAD
+-----------------
+srv_master_thread loops: 25 srv_active, 0 srv_shutdown, 48 srv_idle
+srv_master_thread log flush and writes: 0
+----------
+SEMAPHORES
+----------
+OS WAIT ARRAY INFO: reservation count 363
+OS WAIT ARRAY INFO: signal count 366
+RW-shared spins 0, rounds 0, OS waits 0
+RW-excl spins 0, rounds 0, OS waits 0
+RW-sx spins 0, rounds 0, OS waits 0
+Spin rounds per wait: 0.00 RW-shared, 0.00 RW-excl, 0.00 RW-sx
+------------
+TRANSACTIONS
+------------
+Trx id counter 1964
+Purge done for trx's n:o < 1959 undo n:o < 0 state: running but idle
+History list length 0
+LIST OF TRANSACTIONS FOR EACH SESSION:
+---TRANSACTION 421794985657072, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+---TRANSACTION 421794985651416, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+---TRANSACTION 421794985655456, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+---TRANSACTION 421794985654648, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+---TRANSACTION 421794985653840, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+---TRANSACTION 421794985653032, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+---TRANSACTION 421794985652224, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+---TRANSACTION 421794985650608, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+---TRANSACTION 421794985649800, not started
+0 lock struct(s), heap size 1128, 0 row lock(s)
+--------
+FILE I/O
+--------
+I/O thread 0 state: waiting for completed aio requests (insert buffer thread)
+I/O thread 1 state: waiting for completed aio requests (read thread)
+I/O thread 2 state: waiting for completed aio requests (read thread)
+I/O thread 3 state: waiting for completed aio requests (read thread)
+I/O thread 4 state: waiting for completed aio requests (read thread)
+I/O thread 5 state: waiting for completed aio requests (write thread)
+I/O thread 6 state: waiting for completed aio requests (write thread)
+I/O thread 7 state: waiting for completed aio requests (write thread)
+I/O thread 8 state: waiting for completed aio requests (write thread)
+Pending normal aio reads: [0, 0, 0, 0] , aio writes: [0, 0, 0, 0] ,
+ ibuf aio reads:
+Pending flushes (fsync) log: 0; buffer pool: 0
+3232 OS file reads, 95286 OS file writes, 18977 OS fsyncs
+0.14 reads/s, 16384 avg bytes/read, 0.00 writes/s, 0.00 fsyncs/s
+-------------------------------------
+INSERT BUFFER AND ADAPTIVE HASH INDEX
+-------------------------------------
+Ibuf: size 1, free list len 0, seg size 2, 0 merges
+merged operations:
+ insert 0, delete mark 0, delete 0
+discarded operations:
+ insert 0, delete mark 0, delete 0
+Hash table size 34679, node heap has 0 buffer(s)
+Hash table size 34679, node heap has 0 buffer(s)
+Hash table size 34679, node heap has 0 buffer(s)
+Hash table size 34679, node heap has 0 buffer(s)
+Hash table size 34679, node heap has 0 buffer(s)
+Hash table size 34679, node heap has 0 buffer(s)
+Hash table size 34679, node heap has 0 buffer(s)
+Hash table size 34679, node heap has 0 buffer(s)
+0.00 hash searches/s, 11.14 non-hash searches/s
+---
+LOG
+---
+Log capacity                 104857600
+Log capacity used            104857600
+Log sequence number          283489766
+Log buffer assigned up to    283489766
+Log buffer completed up to   283489766
+Log written up to            283489766
+Log flushed up to            283489766
+Added dirty pages up to      283489766
+Pages flushed up to          283489766
+Last checkpoint at           283489766
+Log minimum file id is       68
+Log maximum file id is       86
+65637 log i/o's done, 0.00 log i/o's/second
+----------------------
+BUFFER POOL AND MEMORY
+----------------------
+Total large memory allocated 0
+Dictionary memory allocated 610463
+Buffer pool size   8192
+Free buffers       578
+Database pages     7614
+Old database pages 2816
+Modified db pages  0
+Pending reads      0
+Pending writes: LRU 0, flush list 0, single page 0
+Pages made young 7014, not young 163730
+0.28 youngs/s, 0.91 non-youngs/s
+Pages read 3205, created 10413, written 28675
+0.14 reads/s, 0.00 creates/s, 0.00 writes/s
+Buffer pool hit rate 994 / 1000, young-making rate 12 / 1000 not 40 / 1000
+Pages read ahead 0.00/s, evicted without access 0.00/s, Random read ahead 0.00/s
+LRU len: 7614, unzip_LRU len: 0
+I/O sum[19957]:cur[2], unzip sum[0]:cur[0]
+--------------
+ROW OPERATIONS
+--------------
+0 queries inside InnoDB, 0 queries in queue
+1 read views open inside InnoDB
+Process ID=1, Main thread ID=140319190410816 , state=sleeping
+Number of rows inserted 992000, updated 940001, deleted 0, read 5558444
+0.00 inserts/s, 0.00 updates/s, 0.00 deletes/s, 0.04 reads/s
+Number of system rows inserted 140, updated 532, deleted 11, read 8754
+0.00 inserts/s, 0.00 updates/s, 0.00 deletes/s, 6.79 reads/s
+----------------------------
+END OF INNODB MONITOR OUTPUT
+============================
+
+1 rows
+  （2 ms）
+
+
+======== 5. MCP 的 kill_query 能處理嗎？（blocking_pid = 53） ========  (2026-12-07 11:11:25)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> kill_query {"id": 53}
+{
+  "message": "Error 1095 (HY000): You are not owner of thread 53",
+  "ok": false
+}
+  （2 ms）
+
+
+======== 6. DBA 在 db2 結束卡住的連線，確認 replica 追上 ========  (2026-12-07 11:11:25)
+[db2] mysql> KILL 53;
+
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> run_query {"sql": "SHOW REPLICA STATUS"}
+*************************** 1. row ***************************
+             Replica_IO_State: Waiting for source to send event
+                  Source_Host: db1
+                  Source_User: repl
+                  Source_Port: 3306
+                Connect_Retry: 60
+              Source_Log_File: binlog.000001
+          Read_Source_Log_Pos: 84102112
+               Relay_Log_File: db2-relay-bin.000002
+                Relay_Log_Pos: 84102323
+        Relay_Source_Log_File: binlog.000001
+           Replica_IO_Running: Yes
+          Replica_SQL_Running: Yes
+              Replicate_Do_DB: 
+          Replicate_Ignore_DB: 
+           Replicate_Do_Table: 
+       Replicate_Ignore_Table: 
+      Replicate_Wild_Do_Table: 
+  Replicate_Wild_Ignore_Table: 
+                   Last_Errno: 0
+                   Last_Error: 
+                 Skip_Counter: 0
+          Exec_Source_Log_Pos: 84102112
+              Relay_Log_Space: 84102532
+              Until_Condition: None
+               Until_Log_File: 
+                Until_Log_Pos: 0
+           Source_SSL_Allowed: Yes
+           Source_SSL_CA_File: 
+           Source_SSL_CA_Path: 
+              Source_SSL_Cert: 
+            Source_SSL_Cipher: 
+               Source_SSL_Key: 
+        Seconds_Behind_Source: 0
+Source_SSL_Verify_Server_Cert: No
+                Last_IO_Errno: 0
+                Last_IO_Error: 
+               Last_SQL_Errno: 0
+               Last_SQL_Error: 
+  Replicate_Ignore_Server_Ids: 
+             Source_Server_Id: 11
+                  Source_UUID: c0d8fd26-f22e-11f1-88b1-7a752d76a8ad
+             Source_Info_File: mysql.slave_master_info
+                    SQL_Delay: 0
+          SQL_Remaining_Delay: NULL
+    Replica_SQL_Running_State: Replica has read all relay log; waiting for more updates
+           Source_Retry_Count: 10
+                  Source_Bind: 
+      Last_IO_Error_Timestamp: 
+     Last_SQL_Error_Timestamp: 
+               Source_SSL_Crl: 
+           Source_SSL_Crlpath: 
+           Retrieved_Gtid_Set: c0d8fd26-f22e-11f1-88b1-7a752d76a8ad:1-25
+            Executed_Gtid_Set: c0d8fd26-f22e-11f1-88b1-7a752d76a8ad:1-25
+                Auto_Position: 1
+         Replicate_Rewrite_DB: 
+                 Channel_Name: 
+           Source_TLS_Version: 
+       Source_public_key_path: 
+        Get_Source_public_key: 0
+            Network_Namespace: 
+1 rows
+  （2 ms）
+
+mcp> list_indexes {"database": "shop", "table": "orders"}
+indexes:
++----------------------+-------+-------------------------+------------+
+| name                 | type  | columns                 | non_unique |
++----------------------+-------+-------------------------+------------+
+| idx_created          | BTREE | created_at              | true       |
+| idx_status_created   | BTREE | status, created_at      | true       |
+| PRIMARY              | BTREE | id                      | false      |
+| idx_customer_created | BTREE | customer_id, created_at | true       |
++----------------------+-------+-------------------------+------------+
+4 rows
+  （3 ms）
+

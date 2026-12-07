@@ -1,0 +1,190 @@
+
+======== 1. 慢查詢紀錄（mysql.slow_log）與 sys.statement_analysis ========  (2026-12-07 11:10:48)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> slow_query_log {"limit": 5}
+{
+  "mode": "table_rows",
+  "rows": [
+    {
+      "db": "shop",
+      "lock_time": "00:00:00.000005",
+      "query": "SELECT c.id, c.name, SUM(oi.qty * oi.price) AS amount FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id WHERE c.city = '台中市' AND o.created_at >= '2026-11-01' GROUP BY c.id, c.name ORDER BY amount DESC LIMIT 10",
+      "query_time": "00:00:00.098988",
+      "rows_examined": 111410,
+      "rows_sent": 10,
+      "start_time": "2026-12-07 11:10:45.747839 +0000 UTC",
+      "user_host": "report[report] @  [127.0.0.1]"
+    },
+    {
+      "db": "shop",
+      "lock_time": "00:00:00.000004",
+      "query": "SELECT COUNT(*), SUM(total) FROM orders WHERE status = 'pending' AND created_at >= '2026-09-01'",
+      "query_time": "00:00:00.059657",
+      "rows_examined": 300000,
+      "rows_sent": 1,
+      "start_time": "2026-12-07 11:10:45.633026 +0000 UTC",
+      "user_host": "report[report] @  [127.0.0.1]"
+    },
+    {
+      "db": "shop",
+      "lock_time": "00:00:00.000004",
+      "query": "SELECT COUNT(*), SUM(total) FROM orders WHERE DATE(created_at) = '2026-11-15'",
+      "query_time": "00:00:00.035427",
+      "rows_examined": 300000,
+      "rows_sent": 1,
+      "start_time": "2026-12-07 11:10:45.557588 +0000 UTC",
+      "user_host": "report[report] @  [127.0.0.1]"
+    },
+    {
+      "db": "shop",
+      "lock_time": "00:00:00.000004",
+      "query": "SELECT c.id, c.name, SUM(oi.qty * oi.price) AS amount FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id WHERE c.city = '台中市' AND o.created_at >= '2026-11-01' GROUP BY c.id, c.name ORDER BY amount DESC LIMIT 10",
+      "query_time": "00:00:00.089972",
+      "rows_examined": 111410,
+      "rows_sent": 10,
+      "start_time": "2026-12-07 11:10:45.486318 +0000 UTC",
+      "user_host": "report[report] @  [127.0.0.1]"
+    },
+    {
+      "db": "shop",
+      "lock_time": "00:00:00.000003",
+      "query": "SELECT COUNT(*), SUM(total) FROM orders WHERE status = 'pending' AND created_at >= '2026-09-01'",
+      "query_time": "00:00:00.052110",
+      "rows_examined": 300000,
+      "rows_sent": 1,
+      "start_time": "2026-12-07 11:10:45.376835 +0000 UTC",
+      "user_host": "report[report] @  [127.0.0.1]"
+    }
+  ],
+  "settings": {
+    "log_output": "TABLE",
+    "slow_query_log": "1"
+  },
+  "slow_queries_status": 21
+}
+  （3 ms）
+
+mcp> run_query {"sql": "SELECT query, exec_count, total_latency, avg_latency, rows_examined_avg, full_scan FROM sys.statement_analysis WHERE db = 'shop' LIMIT 5"}
++-------------------------------------------------------------------+------------+---------------+-------------+-------------------+-----------+
+| query                                                             | exec_count | total_latency | avg_latency | rows_examined_avg | full_scan |
++-------------------------------------------------------------------+------------+---------------+-------------+-------------------+-----------+
+| SELECT `c` . `id` , `c` . `nam ... ORDER BY `amount` DESC LIMIT ? | 5          | 505.67 ms     | 101.13 ms   | 111410            | *         |
+| SELECT COUNT ( * ) , SUM ( `to ... ATUS = ? AND `created_at` >= ? | 5          | 259.58 ms     | 51.92 ms    | 300000            | *         |
+| SELECT COUNT ( * ) , SUM ( `to ... HERE DATE ( `created_at` ) = ? | 5          | 187.80 ms     | 37.56 ms    | 300000            | *         |
+| SELECT @@`version_comment` LIMIT ?                                | 20         | 3.26 ms       | 162.95 us   | 1                 |           |
+| SHOW INDEX FROM `shop` . `orders`                                 | 1          | 2.76 ms       | 2.76 ms     | 32                |           |
++-------------------------------------------------------------------+------------+---------------+-------------+-------------------+-----------+
+5 rows
+  （7 ms）
+
+
+======== 2. 逐一看執行計畫（format=traditional 才會附 warnings） ========  (2026-12-07 11:10:49)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> explain_query {"sql": "SELECT COUNT(*), SUM(total) FROM orders WHERE DATE(created_at) = '2026-11-15'", "format": "traditional"}
+plan:
++--------+------+-------------+----------+----+------+---------+------------+---------------+------+--------+-------------+
+| table  | type | Extra       | filtered | id | key  | key_len | partitions | possible_keys | ref  | rows   | select_type |
++--------+------+-------------+----------+----+------+---------+------------+---------------+------+--------+-------------+
+| orders | ALL  | Using where | 100      | 1  | NULL | NULL    | NULL       | NULL          | NULL | 299248 | SIMPLE      |
++--------+------+-------------+----------+----+------+---------+------------+---------------+------+--------+-------------+
+1 rows
+{
+  "warnings": ["Table 'orders': full table scan with no candidate indexes — consider adding an index on the columns used in WHERE/JOIN conditions."]
+}
+  （2 ms）
+
+mcp> explain_query {"sql": "SELECT COUNT(*), SUM(total) FROM orders WHERE status = 'pending' AND created_at >= '2026-09-01'", "format": "traditional"}
+plan:
++--------+------+-------------+----------+----+------+---------+------------+---------------+------+--------+-------------+
+| table  | type | Extra       | filtered | id | key  | key_len | partitions | possible_keys | ref  | rows   | select_type |
++--------+------+-------------+----------+----+------+---------+------------+---------------+------+--------+-------------+
+| orders | ALL  | Using where | 5        | 1  | NULL | NULL    | NULL       | idx_created   | NULL | 299248 | SIMPLE      |
++--------+------+-------------+----------+----+------+---------+------------+---------------+------+--------+-------------+
+1 rows
+{
+  "warnings": ["Table 'orders': full table scan despite candidate indexes (idx_created) — verify the WHERE clause matches the index prefix and that column types align."]
+}
+  （1 ms）
+
+mcp> explain_query {"sql": "SELECT c.id, c.name, SUM(oi.qty * oi.price) AS amount FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id WHERE c.city = '台中市' AND o.created_at >= '2026-11-01' GROUP BY c.id, c.name ORDER BY amount DESC LIMIT 10", "format": "traditional"}
+plan:
++-------+------+----------------------------------------------+----------+----+----------------------+---------+------------+-------------------------------------------------------+-----------+-------+-------------+
+| table | type | Extra                                        | filtered | id | key                  | key_len | partitions | possible_keys                                         | ref       | rows  | select_type |
++-------+------+----------------------------------------------+----------+----+----------------------+---------+------------+-------------------------------------------------------+-----------+-------+-------------+
+| c     | ALL  | Using where; Using temporary; Using filesort | 10       | 1  | NULL                 | NULL    | NULL       | PRIMARY                                               | NULL      | 50059 | SIMPLE      |
+| o     | ref  | Using where; Using index                     | 20.11    | 1  | idx_customer_created | 4       | NULL       | PRIMARY,idx_customer,idx_customer_created,idx_created | shop.c.id | 6     | SIMPLE      |
+| oi    | ref  | NULL                                         | 100      | 1  | fk_items_order       | 8       | NULL       | fk_items_order                                        | shop.o.id | 2     | SIMPLE      |
++-------+------+----------------------------------------------+----------+----+----------------------+---------+------------+-------------------------------------------------------+-----------+-------+-------------+
+3 rows
+{
+  "warnings": ["Table 'c': full table scan despite candidate indexes (PRIMARY) — verify the WHERE clause matches the index prefix and that column types align.", "Table 'c': filesort required — consider a composite index whose column order matches your ORDER BY clause.", "Table 'c': temporary table created — consider an index covering the columns used in GROUP BY or DISTINCT."]
+}
+  （2 ms）
+
+
+======== 3. EXPLAIN ANALYZE：實際執行，看每一步真正花的時間與筆數 ========  (2026-12-07 11:10:49)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> run_query {"sql": "EXPLAIN ANALYZE SELECT COUNT(*), SUM(total) FROM orders WHERE status = 'pending' AND created_at >= '2026-09-01'"}
+-> Aggregate: count(0), sum(orders.total)  (cost=31670 rows=1) (actual time=62.2..62.2 rows=1 loops=1)
+    -> Filter: ((orders.`status` = 'pending') and (orders.created_at >= TIMESTAMP'2026-09-01 00:00:00'))  (cost=30174 rows=14962) (actual time=14.6..61.6 rows=6806 loops=1)
+        -> Table scan on orders  (cost=30174 rows=299248) (actual time=0.149..41.9 rows=300000 loops=1)
+  （66 ms）
+
+mcp> run_query {"sql": "EXPLAIN ANALYZE SELECT c.id, c.name, SUM(oi.qty * oi.price) AS amount FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id WHERE c.city = '台中市' AND o.created_at >= '2026-11-01' GROUP BY c.id, c.name ORDER BY amount DESC LIMIT 10"}
+-> Limit: 10 row(s)  (actual time=102..102 rows=10 loops=1)
+    -> Sort: amount DESC, limit input to 10 row(s) per chunk  (actual time=102..102 rows=10 loops=1)
+        -> Table scan on <temporary>  (actual time=100..101 rows=5343 loops=1)
+            -> Aggregate using temporary table  (actual time=100..100 rows=5343 loops=1)
+                -> Nested loop inner join  (cost=14349 rows=14265) (actual time=0.179..88 rows=11402 loops=1)
+                    -> Nested loop inner join  (cost=9356 rows=6060) (actual time=0.149..50.5 rows=5343 loops=1)
+                        -> Filter: (c.city = '台中市')  (cost=5078 rows=5006) (actual time=0.075..17.7 rows=8333 loops=1)
+                            -> Table scan on c  (cost=5078 rows=50059) (actual time=0.0709..11.7 rows=50000 loops=1)
+                        -> Filter: (o.created_at >= TIMESTAMP'2026-11-01 00:00:00')  (cost=0.253 rows=1.21) (actual time=0.0035..0.00377 rows=0.641 loops=8333)
+                            -> Covering index lookup on o using idx_customer_created (customer_id=c.id)  (cost=0.253 rows=6.02) (actual time=0.0023..0.00324 rows=6 loops=8333)
+                    -> Index lookup on oi using fk_items_order (order_id=o.id)  (cost=0.589 rows=2.35) (actual time=0.00617..0.00661 rows=2.13 loops=5343)
+  （107 ms）
+
+
+======== 4. 索引健檢：冗餘索引、欄位選擇性 ========  (2026-12-07 11:10:50)
+mcp> initialize  → mysql-mcp-server v1.8.0（protocolVersion 2025-06-18）
+
+mcp> run_query {"sql": "SELECT table_name, redundant_index_name, redundant_index_columns, dominant_index_name, dominant_index_columns FROM sys.schema_redundant_indexes WHERE table_schema = 'shop'"}
++------------+----------------------+-------------------------+----------------------+------------------------+
+| table_name | redundant_index_name | redundant_index_columns | dominant_index_name  | dominant_index_columns |
++------------+----------------------+-------------------------+----------------------+------------------------+
+| orders     | idx_customer         | customer_id             | idx_customer_created | customer_id,created_at |
++------------+----------------------+-------------------------+----------------------+------------------------+
+1 rows
+  （6 ms）
+
+mcp> run_query {"sql": "SELECT status, COUNT(*) AS cnt FROM orders GROUP BY status ORDER BY cnt"}
++-----------+--------+
+| status    | cnt    |
++-----------+--------+
+| refunded  | 15000  |
+| cancelled | 15000  |
+| pending   | 15000  |
+| paid      | 60000  |
+| shipped   | 75000  |
+| done      | 120000 |
++-----------+--------+
+6 rows
+  （90 ms）
+
+mcp> run_query {"sql": "SELECT city, COUNT(*) AS cnt FROM customers GROUP BY city"}
++--------+------+
+| city   | cnt  |
++--------+------+
+| 新北市 | 8334 |
+| 桃園市 | 8334 |
+| 台中市 | 8333 |
+| 台南市 | 8333 |
+| 高雄市 | 8333 |
+| 台北市 | 8333 |
++--------+------+
+6 rows
+  （16 ms）
+
