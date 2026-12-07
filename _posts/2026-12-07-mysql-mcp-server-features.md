@@ -3,7 +3,7 @@ title: MySQL MCP Server 功能全解析：讓 AI 安全地查 Schema、跑 EXPLA
 date: 2026-12-07 09:00:00 +0800
 categories: [MySQL, AI 整合]
 tags: [mysql, mcp, ai, llm, claude, dba, security, explain, performance-schema]
-description: 從 DBA 角度介紹 MySQL MCP Server 的功能：Schema 探索、查詢執行、Resources 與 Prompts、執行計畫與效能診斷、唯讀與權限控管、stdio / Streamable HTTP 部署，並比較 5 套主流實作。
+description: 從 DBA 角度介紹 MySQL MCP Server 的功能：Schema 探索、查詢執行、Resources 與 Prompts、執行計畫與效能診斷、唯讀與權限控管、stdio / Streamable HTTP 部署，並比較 8 套主流實作。
 ---
 
 這一年來，「讓 AI 直接連資料庫」從展示用的玩具變成很多團隊每天在用的工具。背後的關鍵是 **MCP（Model Context Protocol）**：一個讓 AI 應用程式用統一方式呼叫外部工具的開放協定。MySQL 的 MCP Server 就是把「查 schema、跑 SQL、看狀態」包成 AI 可以呼叫的工具。
@@ -55,6 +55,7 @@ MCP 規格定義了 Server 可以提供的三種東西，MySQL MCP Server 也是
 | **Tools** | AI 模型自己決定何時呼叫 | 執行 SQL、列出資料表、EXPLAIN |
 | **Resources** | 應用程式 / 使用者決定要不要附加 | 資料表清單、欄位結構，當成 context |
 | **Prompts** | 使用者主動選用 | 「分析這張表」、「探索這個資料庫」範本 |
+{: .wrap }
 
 ## 二、核心功能總覽
 
@@ -72,6 +73,7 @@ MCP 規格定義了 Server 可以提供的三種東西，MySQL MCP Server 也是
 | `list_indexes` | 索引 | `SHOW INDEX FROM …` |
 | `show_create_table` | 完整 DDL | `SHOW CREATE TABLE …` |
 | `foreign_keys` | 外鍵關聯 | `information_schema.KEY_COLUMN_USAGE` |
+{: .wrap }
 
 有些實作把這些整合成一個工具，例如 DBHub 的 `search_objects` 可以用同一個工具搜尋 schema、資料表、欄位、索引與 stored procedure，好處是工具清單短、AI 比較不會選錯。
 
@@ -165,6 +167,7 @@ WHERE object_schema = 'shop';
 | 複寫是否正常、延遲多少 | `SHOW REPLICA STATUS` | `REPLICATION CLIENT` |
 | 鎖等待、死鎖、buffer pool | `SHOW ENGINE INNODB STATUS` | `PROCESS` |
 | 系統變數與狀態 | `SHOW VARIABLES`、`SHOW GLOBAL STATUS` | 一般帳號即可 |
+{: .wrap }
 
 askdba 版有 `process_list` 與 `kill_query`，但必須設定 `MYSQL_MCP_PROCESS_ADMIN=1` 才會出現；`kill_query` 執行的是 `KILL QUERY`，只中斷語句、保留連線。另外有 `list_status`、`list_variables` 讓 AI 查狀態與參數。
 
@@ -194,6 +197,7 @@ AI 給的索引建議一定要自己驗證：在測試環境建立、用 `EXPLAI
 | benborla | 預設唯讀，查詢在唯讀交易中執行（除非設定 `MYSQL_DISABLE_READ_ONLY_TRANSACTIONS`，文件特別標示警告） |
 | DBHub | 每個 source 可設定 `readonly = true` |
 | designcomputer | 資料表與資料庫名稱只允許英數字、底線、`$`，防止名稱注入 |
+{: .wrap }
 
 光靠「解析 SQL 字串判斷是不是 SELECT」並不完全可靠（例如 `SELECT … INTO OUTFILE`、會寫資料的 stored function）。所以 askdba 與 benborla 都在**資料庫層**再加一道唯讀交易，這是比較穩的設計。
 
@@ -263,6 +267,7 @@ MCP 規格定義了兩種標準傳輸方式：
 | :--- | :--- | :--- |
 | **stdio** | Client 在本機啟動 MCP Server 子行程，透過標準輸入輸出溝通 | 個人在自己電腦上使用；設定最簡單 |
 | **Streamable HTTP** | MCP Server 是獨立的 HTTP 服務，Client 透過網路連線 | 團隊共用一台 MCP Server、集中管理帳號與稽核 |
+{: .wrap }
 
 早期的「HTTP + SSE」傳輸方式從 2025-03-26 版起就已經被 Streamable HTTP 取代，在最新的 2026-07-28 版規格中正式列為 Deprecated。另外 2026-07-28 版把協定改成**無狀態**（拿掉 `initialize` 握手與 `Mcp-Session-Id`），讓 HTTP 型的 MCP Server 更容易放在負載平衡器後面水平擴充。各家實作跟進新版規格的速度不一，選用時可以留意。
 
@@ -346,19 +351,63 @@ Claude Desktop（`claude_desktop_config.json`）與 Cursor 都使用類似的 `m
 
 ## 六、主流實作比較
 
-以下整理 5 套較常被提到的 MySQL MCP Server（資料截至 2026-12）：
+以下整理 8 套較常被提到的 MySQL MCP Server（資料截至 2026-12）。為了方便在手機上閱讀，拆成四張表，每一列是一個套件。
 
-| 項目 | benborla/mcp-server-mysql | designcomputer/mysql_mcp_server | askdba/mysql-mcp-server | bytebase/dbhub | Oracle MySQL MCP Server |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| 語言 | TypeScript（Node.js 20+） | Python | Go | TypeScript | Python |
-| 支援資料庫 | MySQL / MariaDB | MySQL | MySQL / MariaDB | MySQL、MariaDB、PostgreSQL、SQL Server、Oracle、ClickHouse、SQLite | MySQL HeatWave、MySQL AI |
-| 主要工具 | `mysql_query` | `execute_sql`、`get_schema_info`、`get_table_sample` | 8 個核心工具，開啟 extended 再加十多個 | `execute_sql`、`search_objects`（`explain_sql`、`health_check` 可選） | SQL 執行、GenAI / RAG、向量儲存、OCI Object Storage |
-| Resources / Prompts | `mysql://tables` | 資料表 resources；`explore_database`、`analyze_table` | — | 可自訂 Custom Tools | 可自訂工具 |
-| 寫入 | 預設關閉，依操作類型與 schema 開啟 | 可（靠帳號權限控制） | 不支援（只讀） | 依 source 設定 | 可執行 SQL |
-| DBA 診斷 | 一般查詢 | 一般查詢 | EXPLAIN 警告、processlist / kill、slow log、狀態 / 變數、table size | EXPLAIN、health check | — |
-| 安全控管 | 唯讀交易、schema 權限、PII 遮罩、rate limit、SSL / mTLS、SSH tunnel | 名稱白名單、SSL、SSH tunnel、log 遮蔽密碼 | 語句白名單、危險函式封鎖、`transaction_read_only`、稽核 log、資料庫白名單、SSH | readonly、筆數上限、逾時、SSL、SSH tunnel | — |
-| 遠端傳輸 | HTTP + Bearer token | Streamable HTTP / SSE（無內建驗證） | 只有 stdio（HTTP 是 REST API） | stdio / HTTP | — |
-| 特色 | 權限設定最細 | 輕量、prompts 完整 | 最像 DBA 工具 | 一套接多種資料庫、內建 Web workbench | 官方出品，綁 HeatWave 生態 |
+### 套件列表
+
+| 套件 | 語言 | 支援資料庫 | 定位 |
+| :--- | :--- | :--- | :--- |
+| [benborla/mcp-server-mysql](https://github.com/benborla/mcp-server-mysql) | TypeScript | MySQL、MariaDB | 權限設定最細 |
+| [designcomputer/mysql_mcp_server](https://github.com/designcomputer/mysql_mcp_server) | Python | MySQL | 輕量、內建 prompts |
+| [askdba/mysql-mcp-server](https://github.com/askdba/mysql-mcp-server) | Go | MySQL、MariaDB | 唯讀 DBA 診斷 |
+| [wenb1n-dev/mysql_mcp_server_pro](https://github.com/wenb1n-dev/mysql_mcp_server_pro) | Python | MySQL | 角色權限 + 健康檢查 |
+| [mshddev/mysql-mcp-server](https://github.com/mshddev/mysql-mcp-server) | Go | MySQL、MariaDB | 團隊共用的 HTTP 服務 |
+| [bytebase/dbhub](https://github.com/bytebase/dbhub) | TypeScript | MySQL、PostgreSQL 等 7 種 | 多資料庫閘道 |
+| [runekaagaard/mcp-alchemy](https://github.com/runekaagaard/mcp-alchemy) | Python | SQLAlchemy 支援的資料庫 | 通用 SQL 橋接 |
+| [Oracle MySQL MCP Server](https://github.com/oracle/mcp/blob/main/src/mysql-mcp-server/README.md) | Python | HeatWave、MySQL AI | 官方，綁 OCI 生態 |
+{: .wrap }
+
+### 寫入與權限
+
+| 套件 | 預設唯讀 | 寫入怎麼開 |
+| :--- | :--- | :--- |
+| benborla | 是 | `ALLOW_*_OPERATION`，可再依 schema 設定 |
+| designcomputer | 否 | 靠 MySQL 帳號權限控制 |
+| askdba | 是 | 不支援寫入 |
+| mysql_mcp_server_pro | 是 | 角色：readonly / writer / admin |
+| mshddev | 是 | 設定 `mode: full_access` |
+| DBHub | 否 | 每個 source 設 `readonly = true` 才唯讀 |
+| mcp-alchemy | 否 | 沒有唯讀選項，靠帳號權限 |
+| Oracle | 否 | 可直接執行 SQL |
+{: .wrap }
+
+### 工具與 DBA 功能
+
+| 套件 | 主要工具 | DBA 診斷 |
+| :--- | :--- | :--- |
+| benborla | `mysql_query`、resource `mysql://tables` | 一般查詢 |
+| designcomputer | `execute_sql`、`get_schema_info`、`get_table_sample` | 一般查詢；prompts `analyze_table` |
+| askdba | 8 個核心工具，extended 再加十多個 | EXPLAIN 警告、processlist / kill、slow log |
+| mysql_mcp_server_pro | `execute_sql`、`get_table_index`、`optimize_sql` 等 | 健康狀態、索引使用、鎖、執行計畫 |
+| mshddev | 只有一個 `query` | 一般查詢 |
+| DBHub | `execute_sql`、`search_objects` | `explain_sql`、`health_check`（可選） |
+| mcp-alchemy | `schema_definitions`、`execute_query` 等 4 個 | 一般查詢 |
+| Oracle | SQL、GenAI / RAG、向量、OCI 儲存 | 無 |
+{: .wrap }
+
+### 安全與傳輸
+
+| 套件 | 安全控管 | 遠端傳輸 |
+| :--- | :--- | :--- |
+| benborla | 唯讀交易、PII 遮罩、rate limit、mTLS | HTTP + Bearer token |
+| designcomputer | 名稱白名單、SSL、SSH tunnel | HTTP（無內建驗證） |
+| askdba | 語句白名單、`transaction_read_only`、稽核 log | 只有 stdio |
+| mysql_mcp_server_pro | 角色權限、OAuth2 | SSE、Streamable HTTP |
+| mshddev | 唯讀 session、PII 遮罩、回應大小上限 | Streamable HTTP + Bearer token |
+| DBHub | 筆數上限、逾時、SSL、SSH tunnel | stdio / HTTP |
+| mcp-alchemy | 文件沒有唯讀或過濾選項 | Streamable HTTP |
+| Oracle | 文件未說明 | 文件未說明 |
+{: .wrap }
 
 ### 怎麼選？
 
@@ -366,6 +415,7 @@ Claude Desktop（`claude_desktop_config.json`）與 Cursor 都使用類似的 `m
 - **開發環境需要讓 AI 幫忙寫入測試資料、改 schema**：**benborla/mcp-server-mysql**，可以設定成「dev 可寫、prod 唯讀」，加上 PII 遮罩。
 - **公司同時有 MySQL、PostgreSQL、SQL Server**：**DBHub**，一套設定檔管理所有連線，也能自己定義 Custom Tools，把常用的診斷 SQL 包成固定工具。
 - **想快速上手、或自己改程式碼**：**designcomputer/mysql_mcp_server**，Python 寫的，程式碼短、好讀。
+- **想給團隊共用一台、並依角色控管**：**mysql_mcp_server_pro**（readonly / writer / admin + OAuth2）或 **mshddev/mysql-mcp-server**（每人一組 Bearer token，log 記下呼叫者）。
 - **使用 OCI 上的 MySQL HeatWave**：Oracle 官方的 MySQL MCP Server，可以用到 HeatWave GenAI、向量儲存等功能；自建的 MySQL Community 不適用。
 
 ## 七、實際對話範例（示意）
@@ -452,6 +502,7 @@ AI 解讀 EXPLAIN、提出索引建議的品質已經相當不錯，但它看不
 | 安全 | 唯讀交易 + 專用最小權限帳號 + TLS + 稽核；遮罩與白名單是輔助 |
 | 部署 | 個人用 stdio，團隊用 Streamable HTTP；Docker 最省事 |
 | 選擇 | DBA 唯讀診斷選 askdba，dev 可寫選 benborla，多種資料庫選 DBHub |
+{: .wrap }
 
 MySQL MCP Server 最大的價值，不是讓 AI 取代 DBA，而是**把 DBA 查資料、翻文件、組 SQL 的時間省下來**，讓人專心在判斷與決策上。只要權限設得對、連對節點，它會是很好用的助手。
 
@@ -465,6 +516,9 @@ MySQL MCP Server 最大的價值，不是讓 AI 取代 DBA，而是**把 DBA 查
 - [designcomputer/mysql_mcp_server](https://github.com/designcomputer/mysql_mcp_server)
 - [askdba/mysql-mcp-server](https://github.com/askdba/mysql-mcp-server)
 - [bytebase/dbhub](https://github.com/bytebase/dbhub)
+- [wenb1n-dev/mysql_mcp_server_pro](https://github.com/wenb1n-dev/mysql_mcp_server_pro)
+- [mshddev/mysql-mcp-server](https://github.com/mshddev/mysql-mcp-server)
+- [runekaagaard/mcp-alchemy](https://github.com/runekaagaard/mcp-alchemy)
 - [Oracle MCP Servers：MySQL MCP Server](https://github.com/oracle/mcp/blob/main/src/mysql-mcp-server/README.md)
 - [MySQL HeatWave and MySQL AI Integration with Model Context Protocol（Oracle MySQL Blog）](https://blogs.oracle.com/mysql/post/mysql-heatwave-and-mysql-ai-integration-with-model-context-protocol)
 - [Top Open Source MySQL MCP Servers in 2026（Bytebase）](https://www.bytebase.com/blog/top-open-source-mysql-mcp-servers/)
