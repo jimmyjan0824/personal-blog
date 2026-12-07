@@ -31,6 +31,7 @@ bash tools/test.sh                # 建置 + htmlproofer（CI 也會跑）
 - 主分類用：`MySQL`、`PostgreSQL`、`MongoDB`、`Redis`、`Elasticsearch`、`資料庫比較`、`SQL`、`維運`。
 - 系列文章（ops 01–10、lab）在開頭 `{% include …-series.md %}`，上下篇用 `{% post_url %}` 連結；新增一篇要同步更新系列導覽。
 - **實測文章的指令與輸出必須是真的跑過的結果**：先在 `tools/<db>-lab/` 寫腳本、跑完存 `results/*.log`，再寫文章；文中註明版本、環境與腳本路徑（`.prompt-warning` 區塊）。
+- Chirpy 預設表格儲存格不換行，欄位多或文字長的表格在下一行加 `{: .wrap }`（樣式在 `assets/css/jekyll-theme-chirpy.scss`），手機上才不用左右拖拉。
 - 指令一行一個，不要把多個指令擠在同一行（讀者會直接複製貼上）。
 - 主機名稱、IP 要和腳本 / 截圖一致（例如 PostgreSQL 系列用 `STS-DB32-1～3`、`192.168.0.x`）。
 - 截圖用 `shots/render.js` 產生，再用 Pillow 量化成 128 色 PNG 縮小檔案。

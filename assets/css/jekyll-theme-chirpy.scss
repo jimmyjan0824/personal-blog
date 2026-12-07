@@ -1,0 +1,28 @@
+---
+---
+
+@use 'abstracts/variables' with (
+  $theme: '{{ site.theme_mode }}'
+);
+
+/* prettier-ignore */
+@use 'main
+{%- if jekyll.environment == 'production' -%}
+  .bundle
+{%- endif -%}
+';
+
+/* append your custom style below */
+
+/* 表格加上 {: .wrap } 時允許儲存格換行，手機上不必左右拖拉 */
+.content .table-wrapper > table.wrap {
+  min-width: 0;
+  width: 100%;
+
+  th,
+  td {
+    white-space: normal;
+    word-break: break-word;
+    min-width: 5em;
+  }
+}
