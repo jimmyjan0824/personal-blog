@@ -8,19 +8,20 @@
 |---|---|
 | `_posts/` | 文章，檔名 `YYYY-MM-DD-slug.md` |
 | `_config.yml` | 網站設定（`lang: zh-TW`、`timezone: Asia/Taipei`） |
-| `_includes/` | 系列導覽等共用片段，例如 `mysql-ha-lab-series.md` |
+| `_includes/` | 共用片段：系列導覽 `*-series.md`、Lab 環境說明 `*-lab-env.md` |
 | `_tabs/` | about、archives、categories、tags |
 | `_data/` | contact、share 等 |
 | `assets/img/posts/<系列>-NN/` | 文章截圖（文章用 `media_subpath` 指到這裡） |
+| `tools/run.sh`、`tools/test.sh` | 本機啟動（`jekyll s -l`）、建置 + htmlproofer |
 | `tools/<db>-lab/` | 實測環境：Docker Compose + 編號腳本（`00-build.sh`、`10-…`），輸出存 `results/`，截圖腳本 `shots/` |
-| `project-files/` | 文章附帶的專案檔 |
+| `project-files/` | 專案庫的附帶檔（如 `mysql-ha-lab/`），**不在 git 裡**：列在 `.git/info/exclude`，每台機器各自複製 |
 | `.github/workflows/pages-deploy.yml` | push main → build → htmlproofer → 部署 Pages |
 
 ## 常用指令
 
 ```bash
-bundle install
-bundle exec jekyll serve          # http://127.0.0.1:4000/personal-blog/
+bundle install                    # 需要 Ruby 3.x（CI 用 3.4）；macOS 內建 Ruby 2.6 太舊，請用 Homebrew / rbenv 安裝
+bash tools/run.sh                 # 或 bundle exec jekyll serve → http://127.0.0.1:4000/personal-blog/
 bash tools/test.sh                # 建置 + htmlproofer（CI 也會跑）
 ```
 
@@ -37,6 +38,15 @@ bash tools/test.sh                # 建置 + htmlproofer（CI 也會跑）
 
 ## 注意事項
 
-- `assets/lib` 是 git submodule（chirpy-static-assets）。
+- `.gitmodules` 留有 `assets/lib`（chirpy-static-assets）的設定，但實際**沒有**加入 submodule，CI 也沒開 `submodules: true`；靜態資源走 CDN，不需要 `git submodule update`。
 - 改 `_config.yml` 後要重開 `jekyll serve`。
+- `_config.yml` 的 `baseurl` 是 `/personal-blog`，站內連結用 `{% post_url %}` / `relative_url`，不要寫死路徑。
+- Google Search Console 驗證碼已設定（`webmaster_verifications.google`）；`analytics` 各項仍是空的。
 - Lab 的 Docker 映像用 `rockylinux/rockylinux:9`（Docker Hub 的 `rockylinux:9` 停在 9.3）；Lab 10 需要 8 GB 以上記憶體。
+
+## 本機 checkout
+
+GitHub `jimmyjan0824/personal-blog` 的 `main` 是唯一來源，各機器用 `git pull` 同步，不要從專案庫複製 patch。
+
+- 公司 iMac：`/Users/jimmy_chien_it/projects/personal_blog`
+- MacBook Air：同樣是 GitHub clone，也有 `project-files/`
