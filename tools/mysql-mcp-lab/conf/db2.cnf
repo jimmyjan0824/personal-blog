@@ -1,0 +1,9 @@
+[mysqld]
+server_id                = 12
+report_host              = db2
+gtid_mode                = ON
+enforce_gtid_consistency = ON
+# 慢查詢寫進 mysql.slow_log，askdba 的 slow_query_log 工具才讀得到
+slow_query_log           = ON
+log_output               = TABLE
+long_query_time          = 0.02      # Lab 資料量小，門檻設 20 ms 才抓得到；正式環境常用 0.5～2 秒

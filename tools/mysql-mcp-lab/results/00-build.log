@@ -1,0 +1,9 @@
+8.4: Pulling from library/mysql
+Digest: sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+Status: Image is up to date for mysql:8.4
+docker.io/library/mysql:8.4
+/usr/sbin/mysqld  Ver 8.4.13 for Linux on x86_64 (MySQL Community Server - GPL)
+sha256:a6c23e5a60193ff7d902ee3c6a5442f554e74e566d36eae2bcbbc329f90f07f4
+mysql-mcp-server v1.8.0
+  Build time: 2026-12-07T11:13:09Z
+  Git commit: f946f1d

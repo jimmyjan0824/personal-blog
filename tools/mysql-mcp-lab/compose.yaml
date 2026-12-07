@@ -1,0 +1,41 @@
+# MySQL MCP Server 實測 Lab：db1（primary）→ db2（replica），MCP Server 只連 db2
+#   db1 / db2：官方 mysql:8.4 映像（8.4 LTS），設定檔在 conf/
+#   mcp：askdba/mysql-mcp-server v1.8.0（stdio，由 mcp_client.py 用 docker compose run -i 啟動）
+x-db: &db
+  image: mysql:8.4
+  environment:
+    MYSQL_ROOT_PASSWORD: ChangeMe_Root_2026
+  extra_hosts: ["db1:10.0.9.11", "db2:10.0.9.12"]
+services:
+  db1:
+    <<: *db
+    hostname: db1
+    volumes: ["./conf:/root/conf:ro", "./conf/db1.cnf:/etc/mysql/conf.d/lab.cnf:ro"]
+    networks: { labnet: { ipv4_address: 10.0.9.11 } }
+  db2:
+    <<: *db
+    hostname: db2
+    volumes: ["./conf:/root/conf:ro", "./conf/db2.cnf:/etc/mysql/conf.d/lab.cnf:ro"]
+    networks: { labnet: { ipv4_address: 10.0.9.12 } }
+  mcp:
+    image: ${MCP_IMAGE:-ghcr.io/askdba/mysql-mcp-server:1.8.0}
+    profiles: ["mcp"]               # 不會被 up 啟動，只給 docker compose run 用
+    environment:
+      MYSQL_DSN: "mcp_ro:ChangeMe_McpRo_2026@tcp(db2:3306)/shop?parseTime=true"
+      MYSQL_SSL: "skip-verify"     # 走 TLS（mcp_ro 是 REQUIRE SSL）；v1.8.0 不能指定自簽 CA，見文章說明
+      MYSQL_MAX_ROWS: "50"
+      MYSQL_QUERY_TIMEOUT_SECONDS: "10"
+      MYSQL_MCP_EXTENDED: "1"
+      MYSQL_MCP_STRICT_READ_ONLY: "1"
+      MYSQL_MCP_ALLOW_SYSTEM_SCHEMAS: "1"
+      MYSQL_MCP_PROCESS_ADMIN: "1"
+      MYSQL_MCP_SLOW_QUERY_TOOL: "1"
+      MYSQL_MCP_AUDIT_LOG: "/audit/mcp-audit.jsonl"
+      MYSQL_MCP_READ_AUDIT_TOOL: "1"
+      MYSQL_MCP_TOKEN_TRACKING: "1"
+    volumes: ["./results/audit:/audit"]
+    extra_hosts: ["db1:10.0.9.11", "db2:10.0.9.12"]
+    networks: { labnet: { ipv4_address: 10.0.9.21 } }
+networks:
+  labnet:
+    ipam: { config: [ { subnet: 10.0.9.0/24 } ] }

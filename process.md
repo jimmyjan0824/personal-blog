@@ -4,7 +4,7 @@
 
 ## 目前狀態
 
-共 75 篇文章：
+共 76 篇文章：
 
 | 系列 | 篇數 | 備註 |
 |---|---|---|
@@ -16,11 +16,12 @@
 | MongoDB 維運 / 入門 | 10 / 1 | |
 | Elasticsearch 維運 / Lab | 10 / 4 | |
 | 資料庫比較 | 1 | |
-| MySQL × AI（單篇） | 1 | MySQL MCP Server 功能介紹（2026-12-07，無實測腳本，之後補 Lab） |
+| MySQL × AI | 2 | MySQL MCP Server 功能介紹 + 實測 Lab（2026-12-07，Lab 腳本在 `tools/mysql-mcp-lab`） |
 
-實測環境：`tools/` 下有 mysql-ha-lab、mysql-upgrade-lab、postgresql-lab、redis-lab、elasticsearch-lab（MongoDB 目前沒有 Lab）。
+實測環境：`tools/` 下有 mysql-ha-lab、mysql-upgrade-lab、mysql-mcp-lab、postgresql-lab、redis-lab、elasticsearch-lab（MongoDB 目前沒有 Lab）。
 
 最近進度：
+- 2026-12-07：新增〈MySQL MCP Server 實測 Lab〉（MySQL 8.4.13 + askdba/mysql-mcp-server v1.8.0，`mcp_client.py` 以 JSON-RPC 直接驅動）
 - 2026-12-07：新增〈MySQL MCP Server 功能全解析〉（功能介紹長文，分類 `MySQL / AI 整合`）
 - 2026-11-20～21：MySQL 高可用實作 07–12（8.0→8.4→9.7 升級、ReplicaSet、ClusterSet、多源 / 延遲 / 過濾複製、XtraBackup + PITR）
 - 2026-10-27～28：PostgreSQL 實測 Lab 依讀者回饋連續修正（PR #11–#42）
