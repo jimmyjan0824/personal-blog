@@ -1,6 +1,6 @@
 ---
 title: MySQL PITR 自動化實務：XtraBackup + binlog 只還原單一張表，誤下 UPDATE 不必整台倒回
-date: 2026-12-11 18:00:00 +0800
+date: 2026-12-11 17:00:00 +0800
 categories: [MySQL, 維運]
 tags: [mysql, mysql84, percona, xtrabackup, pitr, binlog, gtid, relay-log, replication-filter, backup, automation, dba]
 description: 有人在正式機下了沒有 WHERE 的 UPDATE，30 分鐘後才發現，期間還有新訂單寫入。全庫還原會把新資料一起丟掉，所以改用「部分表 PITR」：從 XtraBackup 完整備份只取系統檔 + 出事的表，把 binlog 當成 relay log，用 REPLICATE_DO_TABLE + START REPLICA UNTIL SQL_BEFORE_GTIDS 只重播那張表、停在出事交易之前，再分批修回正式機。附完整手動步驟、PITR 管理後台的實際畫面，以及部分表與全庫還原的實測數據。
