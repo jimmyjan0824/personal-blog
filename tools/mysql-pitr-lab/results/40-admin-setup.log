@@ -1,0 +1,25 @@
+
+======== 還原機 db3：先停掉 MySQL（還原時會清空 datadir） ========  (2026-12-11 09:26:32)
+[db3]# systemctl stop mysqld; systemctl is-active mysqld
+inactive
+
+
+======== PITR 管理後台版本 ========  (2026-12-11 09:26:33)
+[ctl]# pitr 2>&1 | head -1; python -c 'import django; print("Django", django.get_version())'
+用法: pitr <serve|inspect|restore|reset-password> [選項]
+Django 5.2.20
+
+
+======== 建立管理者 dba ========  (2026-12-11 09:26:34)
+[ctl]# ADMIN_PASSWORD='ChangeMe_Admin_2026' python manage.py create_admin dba --display-name 'DBA Jimmy'
+管理者 dba 已就緒
+
+18 objects imported automatically (use -v 2 for details).
+
+2FA ready
+
+======== 主機連線：分類「電商」→ 子項目 shop_mysql84 → 備份機 db2、還原機 db3 ========  (2026-12-11 09:26:36)
+18 objects imported automatically (use -v 2 for details).
+
+shop_mysql84 backup 192.168.59.12 52222 /opt/backup/mysql /var/lib/mysql
+shop_mysql84 restore 192.168.59.13 52222 /var/lib/mysql /opt/data/mysql_3306

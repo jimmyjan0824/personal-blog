@@ -1,0 +1,68 @@
+
+======== 備份之後的正常營運（200 輪：訂單、混合交易、存取紀錄） ========  (2026-12-11 09:24:29)
+>>> 耗時 51.1 秒：正常營運 200 輪
+
+[db1]# mysql -e 'FLUSH BINARY LOGS'; sleep 1
+
+
+======== 事故前一刻的 shop.orders 狀態（之後拿來核對還原結果） ========  (2026-12-11 09:25:21)
+[db1] mysql> SELECT NOW(6) AS before_incident, COUNT(*) AS cnt, SUM(status='cancelled') AS cancelled, SUM(CRC32(CONCAT_WS('#', id, customer_id, amount, status, updated_at))) AS crc FROM shop.orders;
++----------------------------+--------+-----------+-----------------+
+| before_incident            | cnt    | cancelled | crc             |
++----------------------------+--------+-----------+-----------------+
+| 2026-12-11 17:25:21.775676 | 200400 |         0 | 430746814173034 |
++----------------------------+--------+-----------+-----------------+
+
+
+======== 事故：忘了加 WHERE ========  (2026-12-11 09:25:24)
+[db1] mysql> UPDATE shop.orders SET status = 'cancelled';   -- 本來要加 WHERE id = 12345
+
+[db1] mysql> SELECT NOW(6) AS after_incident, COUNT(*) AS cnt, SUM(status='cancelled') AS cancelled FROM shop.orders;
++----------------------------+--------+-----------+
+| after_incident             | cnt    | cancelled |
++----------------------------+--------+-----------+
+| 2026-12-11 17:25:26.603296 | 200400 |    200400 |
++----------------------------+--------+-----------+
+
+
+======== 事故之後業務照常寫入 30 分鐘才發現（這裡用 100 輪模擬）：全庫還原會把這段時間的新資料一起丟掉 ========  (2026-12-11 09:25:28)
+>>> 耗時 16.7 秒：事故後營運 100 輪
+
+[db1]# mysql -e 'FLUSH BINARY LOGS'
+
+[db2] mysql> SELECT WAIT_FOR_EXECUTED_GTID_SET('8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-1265', 300) AS waited;   -- 0 = 從庫已同步（事故也同步過去了）
++--------+
+| waited |
++--------+
+|      0 |
++--------+
+
+[db2] mysql> SELECT COUNT(*) AS cnt, SUM(status='cancelled') AS cancelled FROM shop.orders;
++--------+-----------+
+| cnt    | cancelled |
++--------+-----------+
+| 200600 |    200400 |
++--------+-----------+
+
+[db2]# ls -l /var/lib/mysql/binlog.0* | awk '{print $5, $6, $7, $8, $9}'
+108497977 Dec 11 17:24 /var/lib/mysql/binlog.000001
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000002
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000003
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000004
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000005
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000006
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000007
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000008
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000009
+100426941 Dec 11 17:24 /var/lib/mysql/binlog.000010
+282 Dec 11 17:24 /var/lib/mysql/binlog.000011
+67800761 Dec 11 17:24 /var/lib/mysql/binlog.000012
+67800542 Dec 11 17:24 /var/lib/mysql/binlog.000013
+67801066 Dec 11 17:24 /var/lib/mysql/binlog.000014
+67799692 Dec 11 17:25 /var/lib/mysql/binlog.000015
+67802132 Dec 11 17:25 /var/lib/mysql/binlog.000016
+73912581 Dec 11 17:25 /var/lib/mysql/binlog.000017
+67726412 Dec 11 17:25 /var/lib/mysql/binlog.000018
+67726412 Dec 11 17:25 /var/lib/mysql/binlog.000019
+63742478 Dec 11 17:25 /var/lib/mysql/binlog.000020
+

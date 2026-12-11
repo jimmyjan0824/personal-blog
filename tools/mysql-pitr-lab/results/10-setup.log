@@ -1,0 +1,145 @@
+
+======== 初始化 MySQL（db1 主庫、db2 從庫、db3 還原機） ========  (2026-12-11 09:23:41)
+[db1]# grep -q '^!includedir /etc/my.cnf.d' /etc/my.cnf || echo '!includedir /etc/my.cnf.d' >> /etc/my.cnf;  cp /root/conf/00-server.cnf /etc/my.cnf.d/00-server.cnf && cp /root/conf/../pitr/pitr.cnf /etc/my.cnf.d/pitr.cnf && printf '[mysqld]\nserver_id   = 1\nreport_host = db1\n' > /etc/my.cnf.d/server-id.cnf && ls /etc/my.cnf.d
+00-server.cnf
+pitr.cnf
+server-id.cnf
+
+[db1]# systemctl enable --now mysqld && systemctl is-active mysqld
+Created symlink /etc/systemd/system/mysql.service → /usr/lib/systemd/system/mysqld.service.
+Created symlink /etc/systemd/system/multi-user.target.wants/mysqld.service → /usr/lib/systemd/system/mysqld.service.
+active
+
+[db1]# TMP=$(grep 'temporary password' /var/log/mysqld.log | tail -1 | awk '{print $NF}'); mysql --connect-expired-password -uroot -p"$TMP" -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'ChangeMe_Root_2026';" 2>&1 | grep -v Warning; printf '[client]\nuser=root\npassword="ChangeMe_Root_2026"\n' > /root/.my.cnf; chmod 600 /root/.my.cnf; echo root password set
+root password set
+
+[db2]# grep -q '^!includedir /etc/my.cnf.d' /etc/my.cnf || echo '!includedir /etc/my.cnf.d' >> /etc/my.cnf;  cp /root/conf/00-server.cnf /etc/my.cnf.d/00-server.cnf && cp /root/conf/../pitr/pitr.cnf /etc/my.cnf.d/pitr.cnf && printf '[mysqld]\nserver_id   = 2\nreport_host = db2\n' > /etc/my.cnf.d/server-id.cnf && ls /etc/my.cnf.d
+00-server.cnf
+pitr.cnf
+server-id.cnf
+
+[db2]# systemctl enable --now mysqld && systemctl is-active mysqld
+Created symlink /etc/systemd/system/mysql.service → /usr/lib/systemd/system/mysqld.service.
+Created symlink /etc/systemd/system/multi-user.target.wants/mysqld.service → /usr/lib/systemd/system/mysqld.service.
+active
+
+[db2]# TMP=$(grep 'temporary password' /var/log/mysqld.log | tail -1 | awk '{print $NF}'); mysql --connect-expired-password -uroot -p"$TMP" -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'ChangeMe_Root_2026';" 2>&1 | grep -v Warning; printf '[client]\nuser=root\npassword="ChangeMe_Root_2026"\n' > /root/.my.cnf; chmod 600 /root/.my.cnf; echo root password set
+root password set
+
+[db3]# grep -q '^!includedir /etc/my.cnf.d' /etc/my.cnf || echo '!includedir /etc/my.cnf.d' >> /etc/my.cnf;  cp /root/conf/00-server.cnf /etc/my.cnf.d/00-server.cnf && cp /root/conf/../pitr/pitr.cnf /etc/my.cnf.d/pitr.cnf && printf '[mysqld]\nserver_id   = 3\nreport_host = db3\n' > /etc/my.cnf.d/server-id.cnf && ls /etc/my.cnf.d
+00-server.cnf
+pitr.cnf
+server-id.cnf
+
+[db3]# systemctl enable --now mysqld && systemctl is-active mysqld
+Created symlink /etc/systemd/system/mysql.service → /usr/lib/systemd/system/mysqld.service.
+Created symlink /etc/systemd/system/multi-user.target.wants/mysqld.service → /usr/lib/systemd/system/mysqld.service.
+active
+
+[db3]# TMP=$(grep 'temporary password' /var/log/mysqld.log | tail -1 | awk '{print $NF}'); mysql --connect-expired-password -uroot -p"$TMP" -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'ChangeMe_Root_2026';" 2>&1 | grep -v Warning; printf '[client]\nuser=root\npassword="ChangeMe_Root_2026"\n' > /root/.my.cnf; chmod 600 /root/.my.cnf; echo root password set
+root password set
+
+[db3]# mkdir -p /etc/systemd/system/mysqld.service.d && printf '[Service]\nExecStart=\nExecStart=/usr/sbin/mysqld --defaults-file=/etc/my.cnf $MYSQLD_OPTS\n' > /etc/systemd/system/mysqld.service.d/defaults-file.conf && systemctl daemon-reload && systemctl restart mysqld && systemctl cat mysqld | grep -E '^ExecStart=.+'
+ExecStart=/usr/sbin/mysqld $MYSQLD_OPTS
+ExecStart=/usr/sbin/mysqld --defaults-file=/etc/my.cnf $MYSQLD_OPTS
+
+[db1]# mysqld --version; xtrabackup --version 2>&1 | tail -1; cat /etc/rocky-release
+/usr/sbin/mysqld  Ver 8.4.11-12 for Linux on x86_64 (Percona Server (GPL), Release 12, Revision 76aa4263)
+xtrabackup version 8.4.0-8 based on MySQL server 8.4.0 Linux (x86_64) (revision id: 9c7179e3)
+Rocky Linux release 9.9 (Blue Onyx)
+
+[db1] mysql> SELECT @@gtid_mode, @@binlog_format, @@binlog_row_image, @@log_replica_updates, @@max_binlog_size;
++-------------+-----------------+--------------------+-----------------------+-------------------+
+| @@gtid_mode | @@binlog_format | @@binlog_row_image | @@log_replica_updates | @@max_binlog_size |
++-------------+-----------------+--------------------+-----------------------+-------------------+
+| ON          | ROW             | FULL               |                     1 |          67108864 |
++-------------+-----------------+--------------------+-----------------------+-------------------+
+
+
+======== 主從複寫：db1 → db2（db2 也是備份機，log_replica_updates=ON，所以 db2 的 binlog 有主庫的所有交易） ========  (2026-12-11 09:23:55)
+[db1] mysql> CREATE USER 'repl'@'192.168.59.%' IDENTIFIED BY 'ChangeMe_Repl_2026'; GRANT REPLICATION SLAVE ON *.* TO 'repl'@'192.168.59.%';
+
+[db2] mysql> CHANGE REPLICATION SOURCE TO SOURCE_HOST='db1', SOURCE_USER='repl', SOURCE_PASSWORD='ChangeMe_Repl_2026', SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1; START REPLICA; SET PERSIST super_read_only=ON;
+
+
+======== PITR 引擎用 TCP 127.0.0.1 連還原出來的 MySQL（沿用來源的帳號）；skip_name_resolve=ON 時 root@localhost 對不到 127.0.0.1，所以來源要有 root@127.0.0.1 ========  (2026-12-11 09:23:55)
+[db1] mysql> CREATE USER 'root'@'127.0.0.1' IDENTIFIED BY 'ChangeMe_Root_2026'; GRANT ALL ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION; SELECT user, host FROM mysql.user WHERE user = 'root';
++------+-----------+
+| user | host      |
++------+-----------+
+| root | 127.0.0.1 |
+| root | localhost |
++------+-----------+
+
+
+======== SSH（port 52222、金鑰登入）：ctl（中控機）→ db2/db3；db3 → db2、db1（手動還原時在還原機拉備份、送回匯出檔） ========  (2026-12-11 09:23:56)
+[ctl]# python manage.py generate_ssh_key >/dev/null && cat /app/data/ssh/id_ed25519.pub | cut -c1-40
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJMh
+
+[db3]# ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519 <<< y >/dev/null; echo $(hostname) key ok
+db3 key ok
+
+[db3]# for h in db2 db1; do ssh -p 52222 -o StrictHostKeyChecking=accept-new -o BatchMode=yes root@$h hostname; done
+Warning: Permanently added '[db2]:52222' (ED25519) to the list of known hosts.
+db2
+Warning: Permanently added '[db1]:52222' (ED25519) to the list of known hosts.
+db1
+
+
+======== 灌資料：shop（要還原的業務表）+ logdb.access_log（約 1 GB、與這次事故無關的大表） ========  (2026-12-11 09:23:58)
+[db1] mysql> CREATE DATABASE shop; CREATE DATABASE logdb;
+CREATE TABLE shop.customers (id INT PRIMARY KEY, name VARCHAR(40), level VARCHAR(10), updated_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6));
+CREATE TABLE shop.orders (id BIGINT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, amount DECIMAL(10,2) NOT NULL, status VARCHAR(16) NOT NULL, updated_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6), KEY (customer_id), KEY (status));
+CREATE TABLE shop.payments (id BIGINT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, amount DECIMAL(10,2), FOREIGN KEY (customer_id) REFERENCES shop.customers (id));
+CREATE TABLE logdb.access_log (id BIGINT AUTO_INCREMENT PRIMARY KEY, ts DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6), path VARCHAR(200), body VARCHAR(1000));
+SET SESSION cte_max_recursion_depth = 1000000;
+INSERT INTO shop.customers (id, name, level) WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM s WHERE n < 10000) SELECT n, CONCAT('customer-', n), ELT(1 + n % 3, 'normal', 'silver', 'gold') FROM s;
+INSERT INTO shop.orders (customer_id, amount, status) WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM s WHERE n < 200000) SELECT 1 + n % 10000, (n % 997) + 0.5, ELT(1 + n % 4, 'paid', 'shipped', 'delivered', 'refunded') FROM s;
+INSERT INTO shop.payments (customer_id, amount) SELECT customer_id, amount FROM shop.orders WHERE id <= 50000;
+
+>>> 耗時 19.2 秒：logdb.access_log 寫入 100 萬筆
+
+[db1] mysql> SELECT table_schema, table_name, table_rows, ROUND((data_length+index_length)/1024/1024) AS mb FROM information_schema.tables WHERE table_schema IN ('shop','logdb') ORDER BY 1,2;
++--------------+------------+------------+------+
+| TABLE_SCHEMA | TABLE_NAME | TABLE_ROWS | mb   |
++--------------+------------+------------+------+
+| logdb        | access_log |    1000000 |    0 |
+| shop         | customers  |      10000 |    0 |
+| shop         | orders     |     199699 |   24 |
+| shop         | payments   |      50336 |    5 |
++--------------+------------+------------+------+
+
+[db2] mysql> SELECT WAIT_FOR_EXECUTED_GTID_SET('8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-24', 300) AS waited;   -- 0 = db2 已追上 db1
++--------+
+| waited |
++--------+
+|      0 |
++--------+
+
+[db2]# du -sh /var/lib/mysql; ls /var/lib/mysql/shop /var/lib/mysql/logdb
+2.5G	/var/lib/mysql
+/var/lib/mysql/logdb:
+access_log.ibd
+
+/var/lib/mysql/shop:
+customers.ibd
+orders.ibd
+payments.ibd
+
+
+======== 在 db2（從庫）做 XtraBackup 完整備份：/opt/backup/mysql/YYYYMMDD/HH:MM:SS-F ========  (2026-12-11 09:24:25)
+[db2]# BK=/opt/backup/mysql/$(date +%Y%m%d)/$(date +%H:%M:%S)-F; mkdir -p $BK; xtrabackup --backup --parallel=4 --target-dir=$BK > /tmp/xtrabackup.log 2>&1; tail -1 /tmp/xtrabackup.log; echo $BK > /root/last_backup; echo "備份目錄：$BK"
+2026-12-11T17:24:29.188112+08:00 0 [Note] [MY-011825] [Xtrabackup] completed OK!
+備份目錄：/opt/backup/mysql/20261211/17:24:25-F
+
+>>> 耗時 3.9 秒：完整備份
+
+[db2]# BK=$(cat /root/last_backup); du -sh $BK; cat $BK/xtrabackup_binlog_info; grep -E "^(tool_version|server_version|start_time|end_time|binlog_pos)" $BK/xtrabackup_info
+1.3G	/opt/backup/mysql/20261211/17:24:25-F
+binlog.000012	238	8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-24,90a6897c-f544-11f1-8fe3-2a6eca4364cd:1
+tool_version = 8.4.0-8
+server_version = 8.4.11-12
+start_time = 2026-12-11 17:24:25
+end_time = 2026-12-11 17:24:27
+binlog_pos = filename 'binlog.000012', position '238', GTID of the last change '8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-24,90a6897c-f544-11f1-8fe3-2a6eca4364cd:1'
+

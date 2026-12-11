@@ -1,0 +1,9 @@
+# /etc/my.cnf.d/pitr.cnf：PITR 需要的 binlog 設定（db1、db2、db3 都放）
+[mysqld]
+gtid_mode                  = ON
+enforce_gtid_consistency   = ON
+binlog_format              = ROW        # 部分表 PITR 一定要 ROW（8.4 預設）
+binlog_row_image           = FULL       # 資料內容比對需要完整的改前 / 改後映像（預設）
+log_replica_updates        = ON         # 從庫（備份機）自己的 binlog 也記錄主庫的交易（8.4 預設）
+max_binlog_size            = 64M        # 實驗用：讓 binlog 多切幾個檔
+binlog_expire_logs_seconds = 604800     # binlog 至少保留到下一次完整備份之後

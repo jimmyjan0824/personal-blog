@@ -1,0 +1,43 @@
+# MySQL PITR Lab：db1 正式主庫、db2 從庫兼 XtraBackup 備份機、db3 還原機、ctl PITR 中控機（管理後台 + 還原引擎）
+#   ctl 的映像 pitr-admin-local 由 00-build.sh 從 mysql_pitr 專案的 deploy/local/Dockerfile 建置
+x-node: &node
+  image: mysqlpitr-ps84
+  pull_policy: never
+  privileged: true            # systemd 當 PID 1
+  cgroup: host
+  volumes: ["/sys/fs/cgroup:/sys/fs/cgroup:rw", "../mysql-ha-lab/conf:/root/conf:ro", "./conf:/root/pitr:ro"]
+  tmpfs: ["/run", "/run/lock"]
+  extra_hosts:
+    - "db1:192.168.59.11"
+    - "db2:192.168.59.12"
+    - "db3:192.168.59.13"
+    - "ctl:192.168.59.20"
+services:
+  db1: { <<: *node, hostname: db1, networks: { pitrnet: { ipv4_address: 192.168.59.11 } } }
+  db2: { <<: *node, hostname: db2, networks: { pitrnet: { ipv4_address: 192.168.59.12 } } }
+  db3: { <<: *node, hostname: db3, networks: { pitrnet: { ipv4_address: 192.168.59.13 } } }
+  ctl:
+    image: pitr-admin-local
+    pull_policy: never
+    hostname: ctl
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      DJANGO_SECRET_KEY: lab-only-secret-key-change-me-0123456789abcdef
+      DJANGO_ALLOWED_HOSTS: 127.0.0.1,localhost,192.168.59.20
+      DJANGO_CSRF_TRUSTED_ORIGINS: http://127.0.0.1:8000,http://localhost:8000
+      COOKIE_SECURE: "0"
+      BEHIND_HTTPS_PROXY: "0"
+      TIME_ZONE: Asia/Taipei
+      TZ: Asia/Taipei
+      DB_ENGINE: sqlite
+      SQLITE_PATH: /app/data/db.sqlite3
+      SSH_KEY_PATH: /app/data/ssh/id_ed25519
+      PITR_BIN: /usr/local/bin/pitr
+      RESTORE_WORK_DIR: /app/data/restores
+      RESTORE_PREPARE_MEMORY: 1G
+    tmpfs: ["/app/data"]
+    extra_hosts: ["db1:192.168.59.11", "db2:192.168.59.12", "db3:192.168.59.13"]
+    networks: { pitrnet: { ipv4_address: 192.168.59.20 } }
+networks:
+  pitrnet:
+    ipam: { config: [ { subnet: 192.168.59.0/24 } ] }
