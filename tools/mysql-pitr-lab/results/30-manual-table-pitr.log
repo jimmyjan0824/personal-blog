@@ -1,0 +1,319 @@
+
+======== 步驟 1：確認來源設定（db2 是備份機，binlog 就在它的 datadir） ========  (2026-12-11 09:25:46)
+[db2] mysql> SELECT @@hostname, @@version, @@gtid_mode, @@binlog_format, @@binlog_row_image, @@log_replica_updates, @@relay_log_basename;
++------------+-----------+-------------+-----------------+--------------------+-----------------------+------------------------------+
+| @@hostname | @@version | @@gtid_mode | @@binlog_format | @@binlog_row_image | @@log_replica_updates | @@relay_log_basename         |
++------------+-----------+-------------+-----------------+--------------------+-----------------------+------------------------------+
+| db2        | 8.4.11-12 | ON          | ROW             | FULL               |                     1 | /var/lib/mysql/db2-relay-bin |
++------------+-----------+-------------+-----------------+--------------------+-----------------------+------------------------------+
+
+[db3]# mysqld --version; xtrabackup --version 2>&1 | tail -1
+/usr/sbin/mysqld  Ver 8.4.11-12 for Linux on x86_64 (Percona Server (GPL), Release 12, Revision 76aa4263)
+xtrabackup version 8.4.0-8 based on MySQL server 8.4.0 Linux (x86_64) (revision id: 9c7179e3)
+
+
+======== 步驟 2：找出出事的交易（GTID） ========  (2026-12-11 09:25:46)
+[db2]# BK=$(cat /root/last_backup); echo "備份：$BK"; cat $BK/xtrabackup_binlog_info
+備份：/opt/backup/mysql/20261211/17:24:25-F
+binlog.000012	238	8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-24,90a6897c-f544-11f1-8fe3-2a6eca4364cd:1
+
+[db2]# cd /var/lib/mysql && ls binlog.0* | awk -F. '$2 >= 12' | tr '\n' ' '
+binlog.000012 binlog.000013 binlog.000014 binlog.000015 binlog.000016 binlog.000017 binlog.000018 binlog.000019 binlog.000020 
+[db2]# cd /var/lib/mysql && /root/pitr/find-big-dml.sh shop.orders 1000 $(ls binlog.0* | awk -F. "\$2 >= 12")
+binlog.000017  #261211 17:25:24  8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:865  UPDATE 200400 列
+
+>>> 耗時 6.9 秒：掃描備份之後的 binlog
+
+出事交易：8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:865（在 binlog.000017）
+
+[db2]# cd /var/lib/mysql && mysqlbinlog --base64-output=DECODE-ROWS -vv --include-gtids='8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:865' binlog.000017 | grep -A12 '^### UPDATE' | head -14
+### UPDATE `shop`.`orders`
+### WHERE
+###   @1=1 /* LONGINT meta=0 nullable=0 is_null=0 */
+###   @2=2 /* INT meta=0 nullable=0 is_null=0 */
+###   @3=1.50 /* DECIMAL(10,2) meta=2562 nullable=0 is_null=0 */
+###   @4='shipped' /* VARSTRING(64) meta=64 nullable=0 is_null=0 */
+###   @5='2026-12-11 17:23:58.736576' /* DATETIME(6) meta=6 nullable=1 is_null=0 */
+### SET
+###   @1=1 /* LONGINT meta=0 nullable=0 is_null=0 */
+###   @2=2 /* INT meta=0 nullable=0 is_null=0 */
+###   @3=1.50 /* DECIMAL(10,2) meta=2562 nullable=0 is_null=0 */
+###   @4='cancelled' /* VARSTRING(64) meta=64 nullable=0 is_null=0 */
+###   @5='2026-12-11 17:25:24.350336' /* DATETIME(6) meta=6 nullable=1 is_null=0 */
+### UPDATE `shop`.`orders`
+
+
+======== 步驟 3：只傳系統檔 + shop.orders 的檔案到 db3（在 db3 上執行，從 db2 拉） ========  (2026-12-11 09:26:08)
+[db2]# cd '/opt/backup/mysql/20261211/17:24:25-F' && du -sh . && du -sh shop/* logdb/*
+1.3G	.
+9.0M	shop/customers.ibd
+31M	shop/orders.ibd
+13M	shop/payments.ibd
+1.2G	logdb/access_log.ibd
+
+[db3]# systemctl stop mysqld; mkdir -p /data/pitr_stage/backup /data/pitr_stage/binlog && rm -rf /data/pitr_stage/backup/* /data/pitr_stage/binlog/*; df -h /data/pitr_stage | tail -1
+overlay         252G   24G   46G  34% /
+
+[db3]# ssh -p 52222 root@db2 "cd '/opt/backup/mysql/20261211/17:24:25-F' && { find . -maxdepth 1 -type f; find ./mysql ./sys ./performance_schema -type f 2>/dev/null; ls ./shop/orders.ibd; } | tar -cf - -T -" | tar -C /data/pitr_stage/backup -xf -
+du -sh /data/pitr_stage/backup; find /data/pitr_stage/backup -name '*.ibd' | sort
+137M	/data/pitr_stage/backup
+/data/pitr_stage/backup/mysql.ibd
+/data/pitr_stage/backup/shop/orders.ibd
+/data/pitr_stage/backup/sys/sys_config.ibd
+
+>>> 耗時 0.6 秒：傳送部分備份
+
+
+======== 步驟 4：prepare（套用 redo log） ========  (2026-12-11 09:26:10)
+[db3]# xtrabackup --defaults-file=/etc/my.cnf --prepare --use-memory=1G --target-dir=/data/pitr_stage/backup > /tmp/prepare.log 2>&1; grep -ciE 'tablespace.*(missing|not found)|cannot open' /tmp/prepare.log; grep -iE 'missing|not found' /tmp/prepare.log | head -3; tail -1 /tmp/prepare.log
+1
+2026-12-11T17:26:11.051113+08:00 0 [Warning] [MY-012964] [Xtrabackup] Use --innodb-directories to find the tablespace files. If that fails then use --innodb-force-recovery=1 to ignore this and to permanently lose all changes to the missing tablespace(s)
+2026-12-11T17:26:13.450667+08:00 0 [Note] [MY-011825] [Xtrabackup] completed OK!
+
+>>> 耗時 3.2 秒：prepare
+
+
+======== 步驟 5：清空 db3 的 datadir，move-back ========  (2026-12-11 09:26:13)
+[db3]# rm -rf /var/lib/mysql/* && xtrabackup --defaults-file=/etc/my.cnf --move-back --target-dir=/data/pitr_stage/backup > /tmp/moveback.log 2>&1; tail -1 /tmp/moveback.log; chown -R mysql:mysql /var/lib/mysql; ls /var/lib/mysql/shop
+2026-12-11T17:26:13.814081+08:00 0 [Note] [MY-011825] [Xtrabackup] completed OK!
+orders.ibd
+
+>>> 耗時 0.4 秒：move-back
+
+
+======== 步驟 6：先加 skip-replica-start 再啟動，清掉備份帶來的複寫設定 ========  (2026-12-11 09:26:13)
+[db3]# printf '[mysqld]\nskip-replica-start\n' > /etc/my.cnf.d/zz-pitr.cnf && systemctl start mysqld && systemctl is-active mysqld
+active
+
+[db3] mysql> SELECT channel_name, host, port FROM performance_schema.replication_connection_configuration;   -- 從 db2 的備份帶來的複寫設定
++--------------+------+------+
+| channel_name | host | port |
++--------------+------+------+
+|              | db1  | 3306 |
++--------------+------+------+
+
+[db3] mysql> RESET REPLICA ALL; SELECT COUNT(*) AS channels FROM performance_schema.replication_connection_configuration;
++----------+
+| channels |
++----------+
+|        0 |
++----------+
+
+[db3] mysql> SELECT COUNT(*) AS cnt, SUM(status='cancelled') AS cancelled FROM shop.orders;   -- 備份當下的資料
++--------+-----------+
+| cnt    | cancelled |
++--------+-----------+
+| 200000 |         0 |
++--------+-----------+
+
+[db3] mysql> SELECT COUNT(*) FROM shop.customers;   -- 沒有傳的表：字典裡有，檔案不在
+ERROR 1812 (HY000) at line 1: Tablespace is missing for table `shop`.`customers`.
+
+
+======== 步驟 7：GTID 起點設成備份的 GTID ========  (2026-12-11 09:26:15)
+[db3] mysql> SELECT @@GLOBAL.gtid_executed;
++-----------------------------------------------------------------------------------+
+| @@GLOBAL.gtid_executed                                                            |
++-----------------------------------------------------------------------------------+
+| 8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-24,
+90a6897c-f544-11f1-8fe3-2a6eca4364cd:1 |
++-----------------------------------------------------------------------------------+
+
+[db3] mysql> RESET BINARY LOGS AND GTIDS; SET GLOBAL gtid_purged = '8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-24,90a6897c-f544-11f1-8fe3-2a6eca4364cd:1'; SELECT @@GLOBAL.gtid_executed;
++-----------------------------------------------------------------------------------+
+| @@GLOBAL.gtid_executed                                                            |
++-----------------------------------------------------------------------------------+
+| 8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-24,
+90a6897c-f544-11f1-8fe3-2a6eca4364cd:1 |
++-----------------------------------------------------------------------------------+
+
+
+======== 步驟 8：把 binlog 搬成 db3 的 relay log ========  (2026-12-11 09:26:15)
+[db3] mysql> SELECT @@relay_log_basename, @@relay_log_index, @@server_id, @@replica_parallel_workers;
++------------------------------+------------------------------------+-------------+----------------------------+
+| @@relay_log_basename         | @@relay_log_index                  | @@server_id | @@replica_parallel_workers |
++------------------------------+------------------------------------+-------------+----------------------------+
+| /var/lib/mysql/db3-relay-bin | /var/lib/mysql/db3-relay-bin.index |           3 |                          4 |
++------------------------------+------------------------------------+-------------+----------------------------+
+
+[db3]# systemctl stop mysqld
+
+[db3]# cd /data/pitr_stage/binlog && for f in $(seq -f 'binlog.%06g' 12 17); do scp -q -P 52222 root@db2:/var/lib/mysql/$f .; done; ls -l | awk 'NR>1 {print $5, $9}'
+67800761 binlog.000012
+67800542 binlog.000013
+67801066 binlog.000014
+67799692 binlog.000015
+67802132 binlog.000016
+73912581 binlog.000017
+
+>>> 耗時 2.0 秒：傳送 binlog
+
+[db3]# cd /data/pitr_stage/binlog && i=0; : > /var/lib/mysql/db3-relay-bin.index; for f in binlog.0*; do i=$((i+1)); n=$(printf 'db3-relay-bin.%06d' $i); mv $f /var/lib/mysql/$n; echo /var/lib/mysql/$n >> /var/lib/mysql/db3-relay-bin.index; done; chown mysql:mysql /var/lib/mysql/db3-relay-bin.*; cat /var/lib/mysql/db3-relay-bin.index
+/var/lib/mysql/db3-relay-bin.000001
+/var/lib/mysql/db3-relay-bin.000002
+/var/lib/mysql/db3-relay-bin.000003
+/var/lib/mysql/db3-relay-bin.000004
+/var/lib/mysql/db3-relay-bin.000005
+/var/lib/mysql/db3-relay-bin.000006
+
+[db3]# mysqlbinlog /var/lib/mysql/db3-relay-bin.000001 | grep -m3 -oE 'server id [0-9]+' | sort -u; systemctl start mysqld && systemctl is-active mysqld
+server id 1
+server id 2
+active
+
+
+======== 步驟 9：用 SQL thread 只重播 shop.orders，停在出事交易之前 ========  (2026-12-11 09:26:20)
+[db3] mysql> CHANGE REPLICATION SOURCE TO SOURCE_HOST='pitr-replay', RELAY_LOG_FILE='db3-relay-bin.000001', RELAY_LOG_POS=4;
+CHANGE REPLICATION FILTER REPLICATE_DO_TABLE = (shop.orders);
+SET GLOBAL sync_binlog = 0, GLOBAL innodb_flush_log_at_trx_commit = 0;
+START REPLICA SQL_THREAD UNTIL SQL_BEFORE_GTIDS = '8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:865';
+SHOW WARNINGS;
+
+>>> 耗時 1.7 秒：重播到出事交易之前
+
+[db3] mysql> SHOW REPLICA STATUS\G
+*************************** 1. row ***************************
+               Relay_Log_File: db3-relay-bin.000006
+           Replica_IO_Running: No
+          Replica_SQL_Running: No
+              Replicate_Do_DB: 
+           Replicate_Do_Table: shop.orders
+              Until_Condition: SQL_BEFORE_GTIDS
+               Last_SQL_Errno: 0
+               Last_SQL_Error: 
+  Replicate_Ignore_Server_Ids: 
+            Executed_Gtid_Set: 8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-864,
+90a6897c-f544-11f1-8fe3-2a6eca4364cd:1
+[db3] mysql> SET GLOBAL sync_binlog = 1, GLOBAL innodb_flush_log_at_trx_commit = 1;
+
+
+======== 步驟 10：驗證 GTID 邊界與資料 ========  (2026-12-11 09:26:22)
+[db3] mysql> SELECT GTID_SUBSET('8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:864', @@GLOBAL.gtid_executed) AS prev_applied, GTID_SUBSET('8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:865', @@GLOBAL.gtid_executed) AS bad_applied;   -- 要是 1 / 0
++--------------+-------------+
+| prev_applied | bad_applied |
++--------------+-------------+
+|            1 |           0 |
++--------------+-------------+
+
+[db3] mysql> SELECT COUNT(*) AS cnt, SUM(status='cancelled') AS cancelled, SUM(CRC32(CONCAT_WS('#', id, customer_id, amount, status, updated_at))) AS crc FROM shop.orders;
++--------+-----------+-----------------+
+| cnt    | cancelled | crc             |
++--------+-----------+-----------------+
+| 200400 |         0 | 430746814173034 |
++--------+-----------+-----------------+
+
+事故前一刻在 db1 記下的值（筆數 / crc）：200400	430746814173034
+
+[db3] mysql> STOP REPLICA; RESET REPLICA ALL; CHANGE REPLICATION FILTER REPLICATE_DO_TABLE = (); SELECT COUNT(*) AS channels FROM performance_schema.replication_connection_configuration;
++----------+
+| channels |
++----------+
+|        0 |
++----------+
+
+[db3]# rm -f /etc/my.cnf.d/zz-pitr.cnf
+
+
+======== 步驟 11：匯出 shop.orders ========  (2026-12-11 09:26:23)
+[db3]# mkdir -p /data/pitr_stage/dump && cd /data/pitr_stage/dump && mysqldump --single-transaction --quick --set-gtid-purged=OFF --triggers --hex-blob shop orders | pigz -1 > shop.orders.sql.gz && sha256sum shop.orders.sql.gz | tee SHA256SUMS && ls -lh
+bd4edcfceee46fde5ecc0bf813f82fbafd32a6ed551683340539889b00bfa6ed  shop.orders.sql.gz
+total 1.3M
+-rw-r--r-- 1 root root   85 Dec 11 17:26 SHA256SUMS
+-rw-r--r-- 1 root root 1.3M Dec 11 17:26 shop.orders.sql.gz
+
+>>> 耗時 0.3 秒：mysqldump
+
+
+======== 步驟 12：修回 db1：匯入暫存庫，只改回「事故後沒再被改過」的列 ========  (2026-12-11 09:26:23)
+[db3]# cd /data/pitr_stage/dump && sha256sum -c SHA256SUMS && scp -q -P 52222 shop.orders.sql.gz root@db1:/tmp/ && echo copied to db1:/tmp/
+shop.orders.sql.gz: OK
+copied to db1:/tmp/
+
+[db1]# mysql -e 'CREATE DATABASE pitr_fix' && zcat /tmp/shop.orders.sql.gz | mysql pitr_fix && mysql -e 'SELECT COUNT(*) FROM pitr_fix.orders'
+COUNT(*)
+200400
+
+[db1] mysql> SELECT updated_at, COUNT(*) FROM shop.orders WHERE status = 'cancelled' GROUP BY updated_at ORDER BY 2 DESC LIMIT 3;   -- 事故那一句 UPDATE 寫入的時間
++----------------------------+----------+
+| updated_at                 | COUNT(*) |
++----------------------------+----------+
+| 2026-12-11 17:25:24.350336 |   200400 |
++----------------------------+----------+
+
+[db1] mysql> UPDATE shop.orders o JOIN pitr_fix.orders r ON r.id = o.id SET o.status = r.status, o.updated_at = r.updated_at WHERE o.id > 0 AND o.id <= 0 + 50000 AND o.status = 'cancelled' AND o.updated_at = '2026-12-11 17:25:24.350336'; SELECT ROW_COUNT() AS fixed;
++-------+
+| fixed |
++-------+
+| 50000 |
++-------+
+
+[db1] mysql> UPDATE shop.orders o JOIN pitr_fix.orders r ON r.id = o.id SET o.status = r.status, o.updated_at = r.updated_at WHERE o.id > 50000 AND o.id <= 50000 + 50000 AND o.status = 'cancelled' AND o.updated_at = '2026-12-11 17:25:24.350336'; SELECT ROW_COUNT() AS fixed;
++-------+
+| fixed |
++-------+
+| 50000 |
++-------+
+
+[db1] mysql> UPDATE shop.orders o JOIN pitr_fix.orders r ON r.id = o.id SET o.status = r.status, o.updated_at = r.updated_at WHERE o.id > 100000 AND o.id <= 100000 + 50000 AND o.status = 'cancelled' AND o.updated_at = '2026-12-11 17:25:24.350336'; SELECT ROW_COUNT() AS fixed;
++-------+
+| fixed |
++-------+
+| 50000 |
++-------+
+
+[db1] mysql> UPDATE shop.orders o JOIN pitr_fix.orders r ON r.id = o.id SET o.status = r.status, o.updated_at = r.updated_at WHERE o.id > 150000 AND o.id <= 150000 + 50000 AND o.status = 'cancelled' AND o.updated_at = '2026-12-11 17:25:24.350336'; SELECT ROW_COUNT() AS fixed;
++-------+
+| fixed |
++-------+
+| 50000 |
++-------+
+
+[db1] mysql> UPDATE shop.orders o JOIN pitr_fix.orders r ON r.id = o.id SET o.status = r.status, o.updated_at = r.updated_at WHERE o.id > 200000 AND o.id <= 200000 + 50000 AND o.status = 'cancelled' AND o.updated_at = '2026-12-11 17:25:24.350336'; SELECT ROW_COUNT() AS fixed;
++-------+
+| fixed |
++-------+
+|     0 |
++-------+
+
+[db1] mysql> UPDATE shop.orders o JOIN pitr_fix.orders r ON r.id = o.id SET o.status = r.status, o.updated_at = r.updated_at WHERE o.id > 250000 AND o.id <= 250000 + 50000 AND o.status = 'cancelled' AND o.updated_at = '2026-12-11 17:25:24.350336'; SELECT ROW_COUNT() AS fixed;
++-------+
+| fixed |
++-------+
+|   400 |
++-------+
+
+>>> 耗時 4.3 秒：分批修正 db1
+
+[db1] mysql> SELECT COUNT(*) AS cnt, SUM(status='cancelled') AS cancelled, MAX(id) AS max_id FROM shop.orders;
++--------+-----------+--------+
+| cnt    | cancelled | max_id |
++--------+-----------+--------+
+| 200600 |         0 | 262740 |
++--------+-----------+--------+
+
+[db1] mysql> SELECT COUNT(*) AS diff FROM shop.orders o JOIN pitr_fix.orders r USING (id) WHERE NOT (o.status <=> r.status AND o.amount <=> r.amount AND o.updated_at <=> r.updated_at);   -- 0 = 和事故前一致
++------+
+| diff |
++------+
+|    0 |
++------+
+
+[db1] mysql> SELECT COUNT(*) AS kept_after_incident FROM shop.orders o LEFT JOIN pitr_fix.orders r USING (id) WHERE r.id IS NULL;   -- 事故後的新訂單都還在
++---------------------+
+| kept_after_incident |
++---------------------+
+|                 200 |
++---------------------+
+
+[db2] mysql> SELECT WAIT_FOR_EXECUTED_GTID_SET('8e14d10f-f544-11f1-ae87-c2fb5aaa7ac5:1-1287', 60) AS waited; SELECT COUNT(*) AS cnt, SUM(status='cancelled') AS cancelled FROM shop.orders;   -- 修正也複寫到從庫
++--------+
+| waited |
++--------+
+|      0 |
++--------+
++--------+-----------+
+| cnt    | cancelled |
++--------+-----------+
+| 200600 |         0 |
++--------+-----------+
+

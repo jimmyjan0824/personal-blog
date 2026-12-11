@@ -1,0 +1,78 @@
+{
+ "out": "mysql-pitr-automation",
+ "shots": [
+  {
+   "name": "m01-find-gtid",
+   "title": "db2 — 從備份之後的 binlog 找出改了大量 shop.orders 的交易",
+   "log": "30-manual-table-pitr.log",
+   "from": "[db2]# BK=$(cat /root/last_backup)",
+   "to": "UPDATE 200400 列",
+   "hl": [
+    "UPDATE 200400 列",
+    "binlog.000012\t238"
+   ]
+  },
+  {
+   "name": "m02-decode",
+   "title": "db2 — 解碼那一筆交易：status 從 shipped 被改成 cancelled",
+   "log": "30-manual-table-pitr.log",
+   "from": "--include-gtids=",
+   "lines": 15,
+   "hl": [
+    "'cancelled'"
+   ]
+  },
+  {
+   "name": "m03-partial-copy",
+   "title": "db3 — 只拉系統檔 + shop.orders（1.3 GB 的備份只傳 136 MB）",
+   "log": "30-manual-table-pitr.log",
+   "from": "du -sh . && du -sh shop",
+   "to": "sys/sys_config.ibd",
+   "hl": [
+    "1.2G\tlogdb/access_log.ibd",
+    "/data/pitr_stage/backup/shop/orders.ibd"
+   ]
+  },
+  {
+   "name": "m04-replay",
+   "title": "db3 — relay log + REPLICATE_DO_TABLE，停在出事交易之前",
+   "log": "30-manual-table-pitr.log",
+   "from": "CHANGE REPLICATION SOURCE TO SOURCE_HOST='pitr-replay'",
+   "to": "[db3] mysql> SET GLOBAL sync_binlog = 1",
+   "skip": [
+    "SET GLOBAL sync_binlog = 1",
+    "Replicate_Do_DB",
+    "Replicate_Ignore_Server_Ids",
+    "1. row",
+    "Last_SQL_Error:"
+   ],
+   "hl": [
+    "Until_Condition: SQL_BEFORE_GTIDS",
+    "Replicate_Do_Table: shop.orders",
+    "Replica_SQL_Running: No"
+   ]
+  },
+  {
+   "name": "m05-verify",
+   "title": "db3 — GTID 邊界與資料：和事故前一刻在 db1 記下的值完全相同",
+   "log": "30-manual-table-pitr.log",
+   "from": "SELECT GTID_SUBSET(",
+   "to": "事故前一刻在 db1 記下的值",
+   "hl": [
+    "|            1 |           0 |",
+    "200400"
+   ]
+  },
+  {
+   "name": "m06-repair",
+   "title": "db1 — 分批修回後：沒有 cancelled、事故後 200 筆新訂單都還在",
+   "log": "30-manual-table-pitr.log",
+   "from": "[db1] mysql> SELECT COUNT(*) AS cnt, SUM(status='cancelled') AS cancelled, MAX(id)",
+   "lines": 32,
+   "hl": [
+    "|    0 |",
+    "|                 200 |"
+   ]
+  }
+ ]
+}
