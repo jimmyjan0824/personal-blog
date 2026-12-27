@@ -26,3 +26,25 @@
     min-width: 5em;
   }
 }
+
+/* 可收合的程式碼區塊：<details markdown="1"><summary markdown="span">標題</summary> … </details> */
+.content details {
+  margin: 0.75rem 0 1.25rem;
+  border: 1px solid var(--main-border-color, rgba(128, 128, 128, 0.3));
+  border-radius: 6px;
+  padding: 0.5rem 0.85rem;
+
+  > summary {
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+  }
+
+  &[open] > summary {
+    margin-bottom: 0.75rem;
+  }
+
+  > :last-child {
+    margin-bottom: 0.25rem;
+  }
+}
