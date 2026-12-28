@@ -1,5 +1,7 @@
 # CLAUDE.md — personal-blog
 
+> 給所有 coding agent（Claude Code、Codex 等，含在 Orca 裡跑的）共用的專案說明。開工前也請讀 `process.md`（進度、待辦、部署流程）；本機若有 `project-files/memory/`，裡面是過去對話累積的專案記憶，一併讀。
+
 「Jimmy 的資料庫筆記」：Jekyll + Chirpy 主題的個人部落格，分享 MySQL、PostgreSQL、Redis、MongoDB、Elasticsearch 的觀念、維運與實測 Lab。網站：https://jimmyjan0824.github.io/personal-blog/（GitHub Pages）。
 
 ## 結構
@@ -36,6 +38,24 @@ bash tools/test.sh                # 建置 + htmlproofer（CI 也會跑）
 - 主機名稱、IP 要和腳本 / 截圖一致（例如 PostgreSQL 系列用 `STS-DB32-1～3`、`192.168.0.x`）。
 - 截圖用 `shots/render.js` 產生，再用 Pillow 量化成 128 色 PNG 縮小檔案。
 - 繁體中文、台灣用語；commit 訊息用繁體中文（PR 合併時常有中英各一）。
+- **實測文章要附上用到的每一支腳本完整內容**，讓讀者能重現；用可收合區塊放，文章才好讀（範例：〈MySQL MCP Server 實測 Lab〉，PR #49）：
+
+  ````markdown
+  <details markdown="1">
+  <summary markdown="span">展開 `10-setup.sh`（51 行）</summary>
+
+  ```bash
+  …腳本全文…
+  ```
+
+  </details>
+  ````
+
+  共用檔（`lib.sh`、`compose.yaml`、設定檔）放文末附錄。
+- **文章裡不放錯誤 / 失敗畫面**；截圖要是真的 UI 或終端機畫面，不要用示意圖冒充（純功能介紹文的示範要標「示意」）。
+- 表格用「一列一個項目、欄位少」的窄表，避免手機左右拖拉。
+- `date` 不能晚於 GitHub Pages 建置時間，否則 Jekyll 當成未來文章直接略過（PR #48 踩過）；不確定就寫當天較早的時間。
+- 公開部落格：**不要寫公司內部資訊**（網域、GitLab、主機清單、私有 repo 細節）。
 
 ## 注意事項
 
@@ -44,6 +64,13 @@ bash tools/test.sh                # 建置 + htmlproofer（CI 也會跑）
 - `_config.yml` 的 `baseurl` 是 `/personal-blog`，站內連結用 `{% post_url %}` / `relative_url`，不要寫死路徑。
 - Google Search Console 驗證碼已設定（`webmaster_verifications.google`）；`analytics` 各項仍是空的。
 - Lab 的 Docker 映像用 `rockylinux/rockylinux:9`（Docker Hub 的 `rockylinux:9` 停在 9.3）；Lab 10 需要 8 GB 以上記憶體。
+
+## 在 Orca 裡開發
+
+- Orca 用 `git worktree` 為每個任務開一份 checkout，**只會帶到已 commit 的檔案**。`CLAUDE.md`、`AGENTS.md`、`process.md` 要 commit 到 main，新 worktree 才看得到。
+- `project-files/`（含 `project-files/memory/`）不在 git 裡，靠 repo 根目錄的 `.worktreeinclude` 讓 Orca 複製進新 worktree（`.worktreeinclude` 本身也列在 `.git/info/exclude`）。
+- Claude Code 的自動記憶依資料夾路徑分開存，每個 worktree 各一份，所以**專案記憶以 `project-files/memory/` 為準**；學到需要長期記住的事就更新那裡。
+- 一個任務一個分支、一個 PR；合併後在 `process.md` 更新進度。
 
 ## 本機 checkout
 
