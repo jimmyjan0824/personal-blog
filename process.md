@@ -22,6 +22,7 @@
 實測環境：`tools/` 下有 mysql-ha-lab、mysql-upgrade-lab、mysql-mcp-lab、mysql-pitr-lab、postgresql-lab、redis-lab、elasticsearch-lab（MongoDB 目前沒有 Lab）。
 
 最近進度：
+- 2026-12-28：專案記憶公開版上傳到 `agent-memory/`（不進網站建置）
 - 2026-12-28：準備改用 Orca 開發，更新 CLAUDE.md / process.md，新增 AGENTS.md、`.worktreeinclude`、`project-files/memory/`
 - 2026-12-27：〈MySQL MCP Server 實測 Lab〉補上每支腳本的完整內容（可收合區塊，PR #49）
 - 2026-12-11：新增〈MySQL PITR 自動化實務〉（部分表 PITR，PR #47）；修正文章日期晚於 Pages 建置時間被略過（PR #48）

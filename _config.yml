@@ -224,6 +224,7 @@ exclude:
   - CLAUDE.md
   - AGENTS.md
   - process.md
+  - agent-memory
   - project-files
   - LICENSE
   - purgecss.js

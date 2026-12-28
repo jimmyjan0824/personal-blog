@@ -1,6 +1,6 @@
 # CLAUDE.md — personal-blog
 
-> 給所有 coding agent（Claude Code、Codex 等，含在 Orca 裡跑的）共用的專案說明。開工前也請讀 `process.md`（進度、待辦、部署流程）；本機若有 `project-files/memory/`，裡面是過去對話累積的專案記憶，一併讀。
+> 給所有 coding agent（Claude Code、Codex 等，含在 Orca 裡跑的）共用的專案說明。開工前也請讀 `process.md`（進度、待辦、部署流程）；`agent-memory/`（從 `MEMORY.md` 開始）是過去對話累積的專案記憶（公開版），一併讀。
 
 「Jimmy 的資料庫筆記」：Jekyll + Chirpy 主題的個人部落格，分享 MySQL、PostgreSQL、Redis、MongoDB、Elasticsearch 的觀念、維運與實測 Lab。網站：https://jimmyjan0824.github.io/personal-blog/（GitHub Pages）。
 
@@ -16,6 +16,7 @@
 | `assets/img/posts/<系列>-NN/` | 文章截圖（文章用 `media_subpath` 指到這裡） |
 | `tools/run.sh`、`tools/test.sh` | 本機啟動（`jekyll s -l`）、建置 + htmlproofer |
 | `tools/<db>-lab/` | 實測環境：Docker Compose + 編號腳本（`00-build.sh`、`10-…`），輸出存 `results/`，截圖腳本 `shots/` |
+| `agent-memory/` | 專案記憶公開版（已拿掉本機路徑、帳號、私有 repo 名稱），不進網站建置 |
 | `project-files/` | 專案庫的附帶檔（如 `mysql-ha-lab/`），**不在 git 裡**：列在 `.git/info/exclude`，每台機器各自複製 |
 | `.github/workflows/pages-deploy.yml` | push main → build → htmlproofer → 部署 Pages |
 
@@ -68,8 +69,8 @@ bash tools/test.sh                # 建置 + htmlproofer（CI 也會跑）
 ## 在 Orca 裡開發
 
 - Orca 用 `git worktree` 為每個任務開一份 checkout，**只會帶到已 commit 的檔案**。`CLAUDE.md`、`AGENTS.md`、`process.md` 要 commit 到 main，新 worktree 才看得到。
-- `project-files/`（含 `project-files/memory/`）不在 git 裡，靠 repo 根目錄的 `.worktreeinclude` 讓 Orca 複製進新 worktree（`.worktreeinclude` 本身也列在 `.git/info/exclude`）。
-- Claude Code 的自動記憶依資料夾路徑分開存，每個 worktree 各一份，所以**專案記憶以 `project-files/memory/` 為準**；學到需要長期記住的事就更新那裡。
+- `project-files/`（含完整版記憶 `project-files/memory/`）不在 git 裡，靠 repo 根目錄的 `.worktreeinclude` 讓 Orca 複製進新 worktree（`.worktreeinclude` 本身也列在 `.git/info/exclude`）。
+- Claude Code 的自動記憶依資料夾路徑分開存，每個 worktree 各一份，所以**專案記憶以 `agent-memory/` 為準**（已 commit，每個 worktree 都有）；學到需要長期記住的事就更新那裡，並隨 PR 一起 commit。repo 是公開的，本機路徑、帳號、公司或私有 repo 資訊只寫在 `project-files/memory/`。
 - 一個任務一個分支、一個 PR；合併後在 `process.md` 更新進度。
 
 ## 本機 checkout
